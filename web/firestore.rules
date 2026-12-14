@@ -1,0 +1,237 @@
+rules_version = '2';
+
+// HomeStock 網頁版的資料庫規則。
+// 貼到 Firebase 主控台 → Firestore Database → 規則，或用 `npx firebase deploy --only firestore:rules`。
+//
+// 重點：
+// - 只有家庭成員能讀寫家庭資料
+// - 加入家庭時，要附上正確的密碼雜湊（joinKey）才寫得進成員名單
+// - 房間、櫃子、盒子、物品、照片：shared == false 的只有 ownerUid 本人讀得到、改得到
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isNonEmptyString(v, max) {
+      return v is string && v.size() > 0 && v.size() <= max;
+    }
+
+    function isOptInt(v) {
+      return v == null || (v is int && v >= 0);
+    }
+
+    function isOptString(v) {
+      return v == null || v is string;
+    }
+
+    match /families/{familyId} {
+      function famPath() {
+        return /databases/$(database)/documents/families/$(familyId);
+      }
+
+      function isMember() {
+        return signedIn() && exists(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid));
+      }
+
+      // 建立家庭時，成員資料和其他資料在同一批寫入，用寫入後的狀態判斷
+      function isMemberAfter() {
+        return signedIn() && existsAfter(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid));
+      }
+
+      function isOwner() {
+        return isMember() && get(famPath()).data.ownerUid == request.auth.uid;
+      }
+
+      function canSee(data) {
+        return data.shared == true || data.ownerUid == request.auth.uid;
+      }
+
+      // 讀取：文件不存在時也允許（不會洩漏任何資料，剛新增還沒同步的文件才讀得到）
+      function canRead() {
+        return resource == null || canSee(resource.data);
+      }
+
+      // 寫入後的資料：要嘛全家共用，要嘛是自己的
+      function visibilityOk(data) {
+        return data.shared is bool && data.ownerUid is string && canSee(data);
+      }
+
+      function validSettings(s) {
+        return s is map
+          && s.keys().hasOnly(['notifyTime', 'defaultExpiryNotifyDays'])
+          && s.notifyTime is string
+          && s.defaultExpiryNotifyDays is int && s.defaultExpiryNotifyDays >= 0;
+      }
+
+      allow read: if isMember();
+
+      // 代碼已被使用時，寫入會變成「修改別人的家庭」而被擋下，App 會換一個代碼重試
+      allow create: if signedIn()
+        && familyId.matches('^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$')
+        && request.resource.data.keys().hasOnly(['name', 'ownerUid', 'settings', 'createdAt'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && isNonEmptyString(request.resource.data.name, 50)
+        && validSettings(request.resource.data.settings)
+        && isMemberAfter();
+
+      // 成員可以改設定；建立者還可以改家庭名稱
+      allow update: if isMember()
+        && validSettings(request.resource.data.settings)
+        && isNonEmptyString(request.resource.data.name, 50)
+        && (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['settings'])
+          || (isOwner() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'settings']))
+        );
+
+      allow delete: if false;
+
+      // 密碼雜湊（文件 ID 就是 joinKey）：只有建立者能新增、讀取、刪除
+      match /keys/{key} {
+        allow read, delete: if isOwner();
+        allow create: if signedIn()
+          && getAfter(famPath()).data.ownerUid == request.auth.uid
+          && key.matches('^[0-9a-f]{64}$');
+      }
+
+      match /members/{memberUid} {
+        allow read: if isMember();
+
+        // 加入家庭：只能加自己，而且 joinKey 必須是現有的密碼雜湊
+        allow create: if signedIn()
+          && memberUid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['nickname', 'joinKey', 'joinedAt'])
+          && isNonEmptyString(request.resource.data.nickname, 30)
+          && request.resource.data.joinKey is string
+          && existsAfter(/databases/$(database)/documents/families/$(familyId)/keys/$(request.resource.data.joinKey));
+
+        // 只能改自己的暱稱
+        allow update: if isMember()
+          && memberUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nickname'])
+          && isNonEmptyString(request.resource.data.nickname, 30);
+
+        // 自己離開（建立者不能離開），或建立者移除別人
+        allow delete: if isMember() && (
+          (memberUid == request.auth.uid && get(famPath()).data.ownerUid != request.auth.uid)
+          || (memberUid != request.auth.uid && isOwner())
+        );
+      }
+
+      match /tags/{tagId} {
+        allow read, delete: if isMember();
+        allow create, update: if isMemberAfter()
+          && request.resource.data.keys().hasOnly(['name', 'kind', 'createdAt'])
+          && isNonEmptyString(request.resource.data.name, 30)
+          && request.resource.data.kind in ['category', 'tag', 'brand'];
+      }
+
+      match /rooms/{roomId} {
+        allow read: if isMember() && canRead();
+        allow delete: if isMember() && canSee(resource.data);
+        allow create: if isMember()
+          && visibilityOk(request.resource.data)
+          && request.resource.data.ownerUid == request.auth.uid
+          && isNonEmptyString(request.resource.data.name, 50);
+        // 共用或私人、建立者，只有建立者本人能改
+        allow update: if isMember()
+          && canSee(resource.data)
+          && visibilityOk(request.resource.data)
+          && isNonEmptyString(request.resource.data.name, 50)
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && (request.resource.data.shared == resource.data.shared || resource.data.ownerUid == request.auth.uid);
+      }
+
+      match /cabinets/{cabinetId} {
+        allow read: if isMember() && canRead();
+        allow delete: if isMember() && canSee(resource.data);
+        allow create, update: if isMember()
+          && (resource == null || canSee(resource.data))
+          && visibilityOk(request.resource.data)
+          && isNonEmptyString(request.resource.data.name, 50)
+          && request.resource.data.roomId is string
+          && request.resource.data.shelfCols is list
+          && request.resource.data.shelfCols.size() >= 1
+          && request.resource.data.shelfCols.size() <= 50;
+      }
+
+      match /boxes/{boxId} {
+        allow read: if isMember() && canRead();
+        allow delete: if isMember() && canSee(resource.data);
+        allow create, update: if isMember()
+          && (resource == null || canSee(resource.data))
+          && visibilityOk(request.resource.data)
+          && isNonEmptyString(request.resource.data.name, 50)
+          && request.resource.data.roomId is string;
+      }
+
+      match /furniture/{furnitureId} {
+        allow read: if isMember() && canRead();
+        allow delete: if isMember() && canSee(resource.data);
+        allow create, update: if isMember()
+          && (resource == null || canSee(resource.data))
+          && visibilityOk(request.resource.data)
+          && request.resource.data.roomId is string
+          && request.resource.data.kind in ['table', 'bed', 'chair', 'custom'];
+      }
+
+      // 牆和門
+      match /edges/{edgeId} {
+        allow read: if isMember() && canRead();
+        allow delete: if isMember() && canSee(resource.data);
+        allow create, update: if isMember()
+          && (resource == null || canSee(resource.data))
+          && visibilityOk(request.resource.data)
+          && request.resource.data.roomId is string
+          && request.resource.data.kind in ['wall', 'door']
+          && request.resource.data.length is int && request.resource.data.length >= 1;
+      }
+
+      // 自訂傢俱樣板：全家共用
+      match /furnitureTemplates/{templateId} {
+        allow read, delete: if isMember();
+        allow create, update: if isMember()
+          && isNonEmptyString(request.resource.data.name, 20)
+          && request.resource.data.icon is string;
+      }
+
+      // 待採購清單：連到私人物品的項目跟著物品
+      match /shopping/{entryId} {
+        allow read: if isMember() && canRead();
+        allow delete: if isMember() && canSee(resource.data);
+        allow create, update: if isMember()
+          && (resource == null || canSee(resource.data))
+          && visibilityOk(request.resource.data)
+          && isNonEmptyString(request.resource.data.name, 100);
+      }
+
+      match /items/{itemId} {
+        allow read: if isMember() && canRead();
+        allow delete: if isMember() && canSee(resource.data);
+        allow create, update: if isMember()
+          && (resource == null || canSee(resource.data))
+          && visibilityOk(request.resource.data)
+          && isNonEmptyString(request.resource.data.name, 100)
+          && request.resource.data.tagIds is list
+          && request.resource.data.photoIds is list
+          && request.resource.data.photoIds.size() <= 5
+          && isOptString(request.resource.data.categoryId)
+          && isOptString(request.resource.data.brandId)
+          && isOptInt(request.resource.data.quantity)
+          && isOptInt(request.resource.data.restockThreshold);
+
+        // 照片：權限欄位跟著物品
+        match /photos/{photoId} {
+          allow read: if isMember() && canRead();
+          allow delete: if isMember() && canSee(resource.data);
+          allow create, update: if isMember()
+            && (resource == null || canSee(resource.data))
+            && visibilityOk(request.resource.data)
+            && request.resource.data.data is bytes
+            && request.resource.data.data.size() <= 900000;
+        }
+      }
+    }
+  }
+}
