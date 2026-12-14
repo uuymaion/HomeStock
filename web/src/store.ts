@@ -6,7 +6,6 @@
 //     連線後自動同步，雲端有變動也會即時推回來。寫入失敗時會呼叫 onError 註冊的函式。
 //     參數不合法時會直接丟出 HomeError（例如名稱空白、櫃子沒有那一格）。
 
-import { signInAnonymously, type Auth, type User } from 'firebase/auth';
 import {
   Bytes,
   collection,
@@ -14,22 +13,26 @@ import {
   getDoc,
   getDocFromServer,
   getDocsFromServer,
-  onSnapshot,
+  onDocSnapshot,
+  onQuerySnapshot,
+  signInAnonymously,
   query,
   serverTimestamp,
+  snapData,
   Timestamp,
   waitForPendingWrites,
   where,
   writeBatch,
-  type CollectionReference,
+  type AnyAuth,
+  type AnyDb,
+  type Batch,
+  type ColRef,
+  type DocRef,
+  type DocSnap,
   type DocumentData,
-  type DocumentReference,
-  type DocumentSnapshot,
-  type Firestore,
-  type QuerySnapshot,
+  type QuerySnap,
   type Unsubscribe,
-  type WriteBatch,
-} from 'firebase/firestore';
+} from './db';
 import {
   clampSlot,
   isValidFamilyCode,
@@ -50,6 +53,11 @@ import { compressPhoto, MAX_PHOTOS_PER_ITEM, thumbFromPhoto, type CompressedPhot
 import type {
   Box,
   Cabinet,
+  Edge,
+  Furniture,
+  FurnitureKind,
+  FurnitureTemplate,
+  ShoppingEntry,
   Family,
   FamilySettings,
   Item,
@@ -104,6 +112,13 @@ export interface HomeState {
   cabinets: Cabinet[];
   boxes: Box[];
   items: Item[];
+  /** 地圖上的傢俱、牆和門 */
+  furniture: Furniture[];
+  edges: Edge[];
+  /** 自訂傢俱樣板（全家共用） */
+  furnitureTemplates: FurnitureTemplate[];
+  /** 待採購清單 */
+  shopping: ShoppingEntry[];
   /** 加入家庭後，所有資料第一次讀完 */
   loaded: boolean;
   /** 有寫入還沒同步到雲端（例如沒網路時） */
@@ -135,8 +150,8 @@ export interface KeyValueStorage {
 }
 
 export interface HomeStoreOptions {
-  auth: Auth;
-  db: Firestore;
+  auth: AnyAuth;
+  db: AnyDb;
   /** 預設用 localStorage；記錄目前家庭代碼和最近用過的房間 */
   storage?: KeyValueStorage;
 }
@@ -153,8 +168,11 @@ const MAX_RECENT_ROOMS = 10;
 /** Firestore 一個 batch 最多 500 筆，留一點餘裕 */
 const BATCH_LIMIT = 450;
 
-type VisibleKey = 'rooms' | 'cabinets' | 'boxes' | 'items';
-type OverlayKey = VisibleKey | 'tags';
+const VISIBLE_KEYS = ['rooms', 'cabinets', 'boxes', 'items', 'furniture', 'edges', 'shopping'] as const;
+const ALL_KEYS = ['members', 'tags', 'furnitureTemplates'] as const;
+type VisibleKey = (typeof VISIBLE_KEYS)[number];
+type AllKey = (typeof ALL_KEYS)[number];
+type OverlayKey = VisibleKey | 'tags' | 'furnitureTemplates';
 
 const EMPTY_STATE: HomeState = {
   ready: false,
@@ -167,14 +185,18 @@ const EMPTY_STATE: HomeState = {
   cabinets: [],
   boxes: [],
   items: [],
+  furniture: [],
+  edges: [],
+  furnitureTemplates: [],
+  shopping: [],
   loaded: false,
   hasPendingWrites: false,
   startError: null,
 };
 
 export class HomeStore {
-  private readonly auth: Auth;
-  private readonly db: Firestore;
+  private readonly auth: AnyAuth;
+  private readonly db: AnyDb;
   private readonly storage: KeyValueStorage;
 
   private state: HomeState = EMPTY_STATE;
@@ -253,7 +275,7 @@ export class HomeStore {
     }
   }
 
-  private async waitForUser(): Promise<User> {
+  private async waitForUser(): Promise<{ uid: string }> {
     await this.auth.authStateReady();
     if (this.auth.currentUser) return this.auth.currentUser;
     const result = await signInAnonymously(this.auth);
@@ -417,7 +439,7 @@ export class HomeStore {
 
     // 自己的成員資料：被移除時離開家庭
     this.unsubs.push(
-      onSnapshot(
+      onDocSnapshot(
         doc(familyRef, 'members', uid),
         (snap) => {
           if (!snap.exists() && !snap.metadata.fromCache) {
@@ -429,12 +451,13 @@ export class HomeStore {
       ),
     );
 
-    this.listen('family', familyRef, (snap: DocumentSnapshot) => {
+    this.listen('family', familyRef, (snap: DocSnap) => {
       this.setState({ family: snap.exists() ? withId<Family>(snap) : null });
     });
     this.listenAll('members', collection(familyRef, 'members'), 'joinedAt');
     this.listenAll('tags', collection(familyRef, 'tags'), 'createdAt');
-    for (const key of ['rooms', 'cabinets', 'boxes', 'items'] as const) {
+    this.listenAll('furnitureTemplates', collection(familyRef, 'furnitureTemplates'), 'createdAt');
+    for (const key of VISIBLE_KEYS) {
       this.listenVisible(key, collection(familyRef, key), uid);
     }
   }
@@ -454,12 +477,16 @@ export class HomeStore {
       cabinets: [],
       boxes: [],
       items: [],
+      furniture: [],
+      edges: [],
+      furnitureTemplates: [],
+      shopping: [],
       loaded: false,
       hasPendingWrites: false,
     });
   }
 
-  private static readonly LOAD_KEYS = ['family', 'members', 'tags', 'rooms.0', 'rooms.1', 'cabinets.0', 'cabinets.1', 'boxes.0', 'boxes.1', 'items.0', 'items.1'];
+  private static readonly LOAD_KEYS = ['family', 'members', 'tags', 'furnitureTemplates', ...VISIBLE_KEYS.flatMap((k) => [`${k}.0`, `${k}.1`])];
 
   private markLoaded(key: string, pendingWrites: boolean) {
     this.loadedKeys.add(key);
@@ -469,11 +496,10 @@ export class HomeStore {
     this.setState(patch);
   }
 
-  private listen(key: string, ref: DocumentReference, onData: (snap: DocumentSnapshot) => void) {
+  private listen(key: string, ref: DocRef, onData: (snap: DocSnap) => void) {
     this.unsubs.push(
-      onSnapshot(
+      onDocSnapshot(
         ref,
-        { includeMetadataChanges: true },
         (snap) => {
           onData(snap);
           this.markLoaded(key, snap.metadata.hasPendingWrites);
@@ -483,11 +509,10 @@ export class HomeStore {
     );
   }
 
-  private listenAll(key: 'members' | 'tags', ref: CollectionReference, timeField: string) {
+  private listenAll(key: AllKey, ref: ColRef, timeField: string) {
     this.unsubs.push(
-      onSnapshot(
+      onQuerySnapshot(
         ref,
-        { includeMetadataChanges: true },
         (snap) => {
           this.parts.set(key, new Map(snap.docs.map((d) => [d.id, withId<DocumentData>(d)])));
           this.refresh(key, timeField);
@@ -499,15 +524,14 @@ export class HomeStore {
   }
 
   /** 私人資料：分別查「全家共用的」和「自己的」，再合併（Firestore 規則不會自動幫你過濾查詢結果） */
-  private listenVisible(key: VisibleKey, ref: CollectionReference, uid: string) {
+  private listenVisible(key: VisibleKey, ref: ColRef, uid: string) {
     const queries = [query(ref, where('shared', '==', true)), query(ref, where('ownerUid', '==', uid))];
     queries.forEach((q, index) => {
       const partKey = `${key}.${index}`;
       this.unsubs.push(
-        onSnapshot(
+        onQuerySnapshot(
           q,
-          { includeMetadataChanges: true },
-          (snap: QuerySnapshot) => {
+          (snap: QuerySnap) => {
             this.parts.set(partKey, new Map(snap.docs.map((d) => [d.id, withId<DocumentData>(d)])));
             this.refresh(key);
             this.markLoaded(partKey, snap.metadata.hasPendingWrites);
@@ -519,9 +543,9 @@ export class HomeStore {
   }
 
   /** 合併兩個查詢的結果和還沒回來的新文件，更新 state */
-  private refresh(key: 'members' | OverlayKey, timeField = 'createdAt') {
+  private refresh(key: AllKey | OverlayKey, timeField = 'createdAt') {
     const base =
-      key === 'members' || key === 'tags'
+      (ALL_KEYS as readonly string[]).includes(key)
         ? new Map(this.parts.get(key) ?? [])
         : new Map([...(this.parts.get(`${key}.1`) ?? []), ...(this.parts.get(`${key}.0`) ?? [])]);
     if (key !== 'members') {
@@ -740,6 +764,8 @@ export class HomeStore {
     const ops: BatchOp[] = [(b) => b.delete(this.ref('rooms', room.id))];
     for (const c of this.cabinetsIn(room.id)) ops.push((b) => b.delete(this.ref('cabinets', c.id)));
     for (const x of this.state.boxes.filter((x) => x.roomId === room.id)) ops.push((b) => b.delete(this.ref('boxes', x.id)));
+    for (const f of this.furnitureIn(room.id)) ops.push((b) => b.delete(this.ref('furniture', f.id)));
+    for (const e of this.edgesIn(room.id)) ops.push((b) => b.delete(this.ref('edges', e.id)));
     for (const i of this.state.items.filter((i) => i.roomId === room.id)) {
       ops.push((b) => b.update(this.ref('items', i.id), stamp({ roomId: null, cabinetId: null, shelf: null, slot: null, boxId: null })));
     }
@@ -800,10 +826,8 @@ export class HomeStore {
   /** 地圖上的位置和大小。不檢查重疊，先用 canPlace() 判斷 */
   updateCabinetLayout(id: string, layout: { x: number; y: number; w: number; h: number; rotated: boolean }) {
     this.must(this.cabinet(id), '櫃子');
+    checkLayout(layout);
     const { x, y, w, h, rotated } = layout;
-    if (![x, y].every(isNonNegInt) || ![w, h].every((n) => Number.isInteger(n) && n >= 1)) {
-      throw new HomeError('invalid', '位置或大小不正確');
-    }
     const batch = writeBatch(this.db);
     batch.update(this.ref('cabinets', id), stamp({ x, y, w, h, rotated: !!rotated }));
     this.commit(batch);
@@ -814,7 +838,8 @@ export class HomeStore {
     const cabinet = this.must(this.cabinet(id), '櫃子');
     const room = this.must(this.room(roomId), '房間');
     if (cabinet.roomId === room.id) return;
-    const spot = this.freeSpot(room, cabinet.w, cabinet.h) ?? { x: 0, y: 0 };
+    const fp = footprint(cabinet);
+    const spot = this.freeSpot(room, fp.w, fp.h) ?? { x: 0, y: 0 };
     const vis = { shared: room.shared, ownerUid: room.ownerUid };
     const ops: BatchOp[] = [(b) => b.update(this.ref('cabinets', id), stamp({ roomId: room.id, ...spot, ...vis }))];
     const boxes = this.state.boxes.filter((b) => b.cabinetId === id);
@@ -843,7 +868,7 @@ export class HomeStore {
     const room = this.room(roomId);
     if (!room) return false;
     if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > room.gridW || rect.y + rect.h > room.gridH) return false;
-    return !this.cabinetsIn(roomId).some((c) => c.id !== excludingId && intersects(c, rect));
+    return !this.occupied(roomId, excludingId).some((r) => intersects(r, rect));
   }
 
   /** 從左上角開始找第一個放得下的空位 */
@@ -854,6 +879,192 @@ export class HomeStore {
       }
     }
     return null;
+  }
+
+  /** 房間裡被櫃子和傢俱佔用的格子（旋轉過的會寬高對調） */
+  occupied(roomId: string, excludingId?: string): Rect[] {
+    return [...this.cabinetsIn(roomId), ...this.furnitureIn(roomId)].filter((x) => x.id !== excludingId).map(footprint);
+  }
+
+  /** 地板最小能縮到多大（不能把已經擺好的東西、牆和門擠出去） */
+  minRoomSize(roomId: string): { w: number; h: number } {
+    const rects = this.occupied(roomId);
+    let w = Math.max(3, ...rects.map((r) => r.x + r.w));
+    let h = Math.max(3, ...rects.map((r) => r.y + r.h));
+    for (const e of this.edgesIn(roomId)) {
+      w = Math.max(w, e.horizontal ? e.x + e.length : e.x);
+      h = Math.max(h, e.horizontal ? e.y : e.y + e.length);
+    }
+    return { w, h };
+  }
+
+  // ───────────────────────── 傢俱 ─────────────────────────
+
+  furnitureIn(roomId: string): Furniture[] {
+    return this.state.furniture.filter((f) => f.roomId === roomId);
+  }
+
+  /** 放一件傢俱：內建（桌子、床、椅子）或自訂樣板的 ID。自動擺在第一個空位，沒有空位丟出錯誤 */
+  addFurniture(roomId: string, kind: Exclude<FurnitureKind, 'custom'> | { templateId: string }): string {
+    const room = this.must(this.room(roomId), '房間');
+    let fields: { kind: FurnitureKind; name: string | null; icon: string | null; w: number; h: number };
+    if (typeof kind === 'string') {
+      const size = BUILTIN_FURNITURE[kind];
+      if (!size) throw new HomeError('invalid', '傢俱類型不正確');
+      fields = { kind, name: null, icon: null, w: size.w, h: size.h };
+    } else {
+      const t = this.must(this.state.furnitureTemplates.find((t) => t.id === kind.templateId), '自訂傢俱');
+      fields = { kind: 'custom', name: t.name, icon: t.icon, w: t.w, h: t.h };
+    }
+    const spot = this.freeSpot(room, fields.w, fields.h);
+    if (!spot) throw new HomeError('invalid', '地板上沒有空位了，先把地板調大或移開其他東西');
+    return this.createDoc('furniture', {
+      roomId: room.id,
+      ...fields,
+      ...spot,
+      rotated: false,
+      shared: room.shared,
+      ownerUid: room.ownerUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  /** 移動、調整大小、旋轉傢俱。不檢查重疊，先用 canPlace() 判斷 */
+  updateFurnitureLayout(id: string, layout: { x: number; y: number; w: number; h: number; rotated: boolean }) {
+    this.must(this.state.furniture.find((f) => f.id === id), '傢俱');
+    checkLayout(layout);
+    const batch = writeBatch(this.db);
+    batch.update(this.ref('furniture', id), stamp({ ...layout, rotated: !!layout.rotated }));
+    this.commit(batch);
+  }
+
+  deleteFurniture(id: string) {
+    this.must(this.state.furniture.find((f) => f.id === id), '傢俱');
+    const batch = writeBatch(this.db);
+    batch.delete(this.ref('furniture', id));
+    this.commit(batch);
+  }
+
+  /** 新增自訂傢俱樣板（全家共用） */
+  addFurnitureTemplate(input: { name: string; icon: string; w: number; h: number }): string {
+    checkLayout({ x: 0, y: 0, w: input.w, h: input.h });
+    if (!input.icon) throw new HomeError('invalid', '請選擇圖示');
+    return this.createDoc('furnitureTemplates', {
+      name: requireName(input.name, '傢俱名稱', 20),
+      icon: input.icon,
+      w: input.w,
+      h: input.h,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  /** 刪除樣板；已經擺在地圖上的不受影響 */
+  deleteFurnitureTemplate(id: string) {
+    const batch = writeBatch(this.db);
+    batch.delete(this.ref('furnitureTemplates', id));
+    this.commit(batch);
+  }
+
+  // ───────────────────────── 牆與門 ─────────────────────────
+
+  edgesIn(roomId: string): Edge[] {
+    return this.state.edges.filter((e) => e.roomId === roomId);
+  }
+
+  /** 畫一道牆：從格線交叉點 (x, y) 往右或往下 length 格 */
+  addWall(roomId: string, wall: { x: number; y: number; horizontal: boolean; length: number }): string {
+    const room = this.must(this.room(roomId), '房間');
+    this.checkEdge(room, wall);
+    return this.createDoc('edges', { roomId, kind: 'wall', ...wall, shared: room.shared, ownerUid: room.ownerUid, createdAt: serverTimestamp() });
+  }
+
+  /** 那一段格線上已經有門就刪掉，沒有就放一扇（長 1 格） */
+  toggleDoor(roomId: string, at: { x: number; y: number; horizontal: boolean }): 'added' | 'removed' {
+    const room = this.must(this.room(roomId), '房間');
+    const existing = this.edgeAt(roomId, 'door', at);
+    if (existing) {
+      this.deleteEdge(existing.id);
+      return 'removed';
+    }
+    this.checkEdge(room, { ...at, length: 1 });
+    this.createDoc('edges', { roomId, kind: 'door', ...at, length: 1, shared: room.shared, ownerUid: room.ownerUid, createdAt: serverTimestamp() });
+    return 'added';
+  }
+
+  /** 找出經過某一段格線（從 (x, y) 開始的一格）的牆或門 */
+  edgeAt(roomId: string, kind: 'wall' | 'door', at: { x: number; y: number; horizontal: boolean }): Edge | undefined {
+    return this.edgesIn(roomId).find(
+      (e) =>
+        e.kind === kind &&
+        e.horizontal === at.horizontal &&
+        (at.horizontal ? e.y === at.y && at.x >= e.x && at.x < e.x + e.length : e.x === at.x && at.y >= e.y && at.y < e.y + e.length),
+    );
+  }
+
+  deleteEdge(id: string) {
+    const batch = writeBatch(this.db);
+    batch.delete(this.ref('edges', id));
+    this.commit(batch);
+  }
+
+  private checkEdge(room: Room, e: { x: number; y: number; horizontal: boolean; length: number }) {
+    const ok =
+      [e.x, e.y].every(isNonNegInt) &&
+      Number.isInteger(e.length) &&
+      e.length >= 1 &&
+      (e.horizontal ? e.x + e.length <= room.gridW && e.y <= room.gridH : e.x <= room.gridW && e.y + e.length <= room.gridH);
+    if (!ok) throw new HomeError('invalid', '牆或門超出地板範圍');
+  }
+
+  // ───────────────────────── 待採購清單 ─────────────────────────
+
+  /** 這個物品在待採購清單裡的項目 */
+  shoppingFor(itemId: string): ShoppingEntry[] {
+    return this.state.shopping.filter((e) => e.itemId === itemId);
+  }
+
+  /** 加進待採購。給 itemId 是家裡已有的物品（名稱預設用物品名稱）；不給是家裡沒有的新東西。已經在清單裡就直接回傳那一項 */
+  addShopping(input: { name?: string; itemId?: string | null; note?: string | null }): string {
+    const uid = this.requireUid();
+    const item = input.itemId ? this.must(this.item(input.itemId), '物品') : null;
+    if (item) {
+      const existing = this.shoppingFor(item.id)[0];
+      if (existing) return existing.id;
+    }
+    const name = requireName(input.name ?? item?.name ?? '', '名稱', MAX_NAME);
+    const note = input.note ? normalizeName(input.note).slice(0, 100) || null : null;
+    return this.createDoc('shopping', {
+      name,
+      itemId: item?.id ?? null,
+      note,
+      shared: item ? item.shared : true,
+      ownerUid: item ? item.ownerUid : uid,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  updateShopping(id: string, patch: { name?: string; note?: string | null }) {
+    this.must(this.state.shopping.find((e) => e.id === id), '待採購項目');
+    const data: DocumentData = {};
+    if (patch.name !== undefined) data.name = requireName(patch.name, '名稱', MAX_NAME);
+    if (patch.note !== undefined) data.note = patch.note ? normalizeName(patch.note).slice(0, 100) || null : null;
+    const batch = writeBatch(this.db);
+    batch.update(this.ref('shopping', id), data);
+    this.commit(batch);
+  }
+
+  /** 從清單刪除（買好了之後也呼叫這個） */
+  deleteShopping(id: string) {
+    const batch = writeBatch(this.db);
+    batch.delete(this.ref('shopping', id));
+    this.commit(batch);
+  }
+
+  /** 需要補貨、但還沒在待採購清單裡的物品（主頁提示用） */
+  restockSuggestions(): Item[] {
+    return this.state.items.filter((i) => this.statuses(i).some((s) => s.kind === 'restock') && this.shoppingFor(i.id).length === 0);
   }
 
   // ───────────────────────── 盒子 ─────────────────────────
@@ -944,6 +1155,7 @@ export class HomeStore {
     const vis = fields.shared !== undefined ? { shared: fields.shared as boolean, ownerUid: fields.ownerUid as string } : null;
     if (vis && (vis.shared !== item.shared || vis.ownerUid !== item.ownerUid)) {
       ops.push(...this.photoVisibilityOps(item, vis));
+      for (const e of this.shoppingFor(id)) ops.push((b) => b.update(this.ref('shopping', e.id), vis));
     }
     ops.unshift((b) => b.update(this.ref('items', id), stamp(fields)));
     this.commitMany(ops);
@@ -954,6 +1166,8 @@ export class HomeStore {
     const item = this.must(this.item(id), '物品');
     const ops: BatchOp[] = [(b) => b.delete(this.ref('items', id))];
     for (const pid of item.photoIds) ops.push((b) => b.delete(this.photoRef(id, pid)));
+    // 待採購清單裡的這一項保留，但變成「家裡沒有的東西」
+    for (const e of this.shoppingFor(id)) ops.push((b) => b.update(this.ref('shopping', e.id), { itemId: null }));
     this.commitMany(ops, '刪除物品失敗');
   }
 
@@ -966,9 +1180,17 @@ export class HomeStore {
   }
 
   /** 數量 + / −（不會低於 0）。剛降到補貨門檻時觸發 onRestockNeeded */
+  /** 剛寫入、快照還沒回來的數量（連按 +/− 時不會漏算） */
+  private recentQuantity = new Map<string, { value: number | null; at: number }>();
+
+  private currentQuantity(item: Item): number | null {
+    const r = this.recentQuantity.get(item.id);
+    return r && Date.now() - r.at < 3000 ? r.value : item.quantity;
+  }
+
   changeQuantity(id: string, delta: number) {
     const item = this.must(this.item(id), '物品');
-    this.setQuantity(id, Math.max(0, (item.quantity ?? 0) + delta));
+    this.setQuantity(id, Math.max(0, (this.currentQuantity(item) ?? 0) + delta));
   }
 
   setQuantity(id: string, quantity: number | null) {
@@ -977,8 +1199,10 @@ export class HomeStore {
     const batch = writeBatch(this.db);
     batch.update(this.ref('items', id), stamp({ quantity }));
     this.commit(batch);
+    const before = this.currentQuantity(item);
+    this.recentQuantity.set(id, { value: quantity, at: Date.now() });
     const t = item.restockThreshold;
-    if (t != null && quantity != null && quantity <= t && (item.quantity == null || item.quantity > t)) {
+    if (t != null && quantity != null && quantity <= t && (before == null || before > t)) {
       const updated = { ...item, quantity };
       for (const fn of this.restockListeners) fn({ item: updated, quantity });
     }
@@ -1102,11 +1326,47 @@ export class HomeStore {
     this.commit(batch);
   }
 
+  /**
+   * 一次儲存物品的全部照片（表單按「儲存」時用）。
+   * entries 依顯示順序，第一張是封面：字串＝保留原有的照片 ID，物件＝新照片（compressPhoto() 的結果）。
+   * 沒出現在 entries 裡的原有照片會被刪除。
+   */
+  async savePhotos(itemId: string, entries: (string | CompressedPhoto)[]): Promise<void> {
+    const item = this.must(this.item(itemId), '物品');
+    if (entries.length > MAX_PHOTOS_PER_ITEM) throw new HomeError('too-many-photos', `每個物品最多 ${MAX_PHOTOS_PER_ITEM} 張照片`);
+    for (const e of entries) {
+      if (typeof e === 'string' && !item.photoIds.includes(e)) throw new HomeError('invalid', '照片不存在');
+    }
+    const batch = writeBatch(this.db);
+    const keep = new Set(entries.filter((e): e is string => typeof e === 'string'));
+    for (const pid of item.photoIds) if (!keep.has(pid)) batch.delete(this.photoRef(itemId, pid));
+    const ids = entries.map((e) => {
+      if (typeof e === 'string') return e;
+      const ref = doc(collection(this.ref('items', itemId), 'photos'));
+      batch.set(ref, {
+        data: e.data,
+        width: e.width,
+        height: e.height,
+        shared: item.shared,
+        ownerUid: item.ownerUid,
+        createdAt: serverTimestamp(),
+      });
+      return ref.id;
+    });
+    const patch: DocumentData = { photoIds: ids };
+    const first = entries[0];
+    if (!first) patch.coverThumb = null;
+    else if (typeof first !== 'string') patch.coverThumb = first.thumb;
+    else if (first !== item.photoIds[0]) patch.coverThumb = await this.thumbOf(itemId, first);
+    batch.update(this.ref('items', itemId), stamp(patch));
+    this.commit(batch, '儲存照片失敗');
+  }
+
   /** 讀取物品的全部照片（依順序）。讀過的會快取在手機，離線也看得到 */
   async getPhotos(itemId: string): Promise<ItemPhoto[]> {
     const item = this.must(this.item(itemId), '物品');
     const snaps = await Promise.all(item.photoIds.map((pid) => getDoc(this.photoRef(itemId, pid)).catch(() => null)));
-    return snaps.filter((s): s is DocumentSnapshot => !!s?.exists()).map((s) => withId<ItemPhoto>(s));
+    return snaps.filter((s): s is DocSnap => !!s?.exists()).map((s) => withId<ItemPhoto>(s));
   }
 
   private async thumbOf(itemId: string, photoId: string): Promise<Bytes | null> {
@@ -1160,20 +1420,26 @@ export class HomeStore {
     const ops: BatchOp[] = [];
     for (const c of this.cabinetsIn(room.id)) ops.push((b) => b.update(this.ref('cabinets', c.id), stamp(vis)));
     for (const x of this.state.boxes.filter((x) => x.roomId === room.id)) ops.push((b) => b.update(this.ref('boxes', x.id), stamp(vis)));
+    for (const f of this.furnitureIn(room.id)) ops.push((b) => b.update(this.ref('furniture', f.id), stamp(vis)));
+    for (const e of this.edgesIn(room.id)) ops.push((b) => b.update(this.ref('edges', e.id), vis));
     for (const i of this.state.items.filter((i) => i.roomId === room.id)) ops.push(...this.itemVisibilityOps(i, vis));
     return ops;
   }
 
   private itemVisibilityOps(item: Item, vis: { shared: boolean; ownerUid: string }, extra: DocumentData = {}): BatchOp[] {
     const v = { shared: vis.shared, ownerUid: vis.ownerUid };
-    return [(b) => b.update(this.ref('items', item.id), stamp({ ...extra, ...v })), ...this.photoVisibilityOps(item, v)];
+    return [
+      (b) => b.update(this.ref('items', item.id), stamp({ ...extra, ...v })),
+      ...this.photoVisibilityOps(item, v),
+      ...this.shoppingFor(item.id).map((e) => (b: Batch) => b.update(this.ref('shopping', e.id), v)),
+    ];
   }
 
   private photoVisibilityOps(item: Item, vis: { shared: boolean; ownerUid: string }): BatchOp[] {
-    return item.photoIds.map((pid) => (b: WriteBatch) => b.update(this.photoRef(item.id, pid), vis));
+    return item.photoIds.map((pid) => (b: Batch) => b.update(this.photoRef(item.id, pid), vis));
   }
 
-  private commit(batch: WriteBatch, message?: string) {
+  private commit(batch: Batch, message?: string) {
     // 不等雲端回應：沒網路時寫入會先存在手機，畫面立刻更新，連線後才真正送出
     batch.commit().catch((err) => this.reportError(err, message));
   }
@@ -1231,13 +1497,31 @@ export class HomeStore {
 
 // ───────────────────────── 小工具 ─────────────────────────
 
-type BatchOp = (b: WriteBatch) => void;
+type BatchOp = (b: Batch) => void;
 
 export interface Rect {
   x: number;
   y: number;
   w: number;
   h: number;
+}
+
+/** 內建傢俱的預設大小 */
+export const BUILTIN_FURNITURE: Record<Exclude<FurnitureKind, 'custom'>, { w: number; h: number; name: string }> = {
+  table: { w: 2, h: 1, name: '桌子' },
+  bed: { w: 2, h: 3, name: '床' },
+  chair: { w: 1, h: 1, name: '椅子' },
+};
+
+/** 在地板上實際佔的格子（旋轉 90° 時寬高對調） */
+export function footprint(x: { x: number; y: number; w: number; h: number; rotated: boolean }): Rect {
+  return { x: x.x, y: x.y, w: x.rotated ? x.h : x.w, h: x.rotated ? x.w : x.h };
+}
+
+function checkLayout(l: { x: number; y: number; w: number; h: number }) {
+  if (![l.x, l.y].every(isNonNegInt) || ![l.w, l.h].every((n) => Number.isInteger(n) && n >= 1 && n <= 50)) {
+    throw new HomeError('invalid', '位置或大小不正確');
+  }
 }
 
 function intersects(a: Rect, b: Rect): boolean {
@@ -1248,9 +1532,9 @@ function stamp(data: DocumentData): DocumentData {
   return { ...data, updatedAt: serverTimestamp() };
 }
 
-function withId<T>(snap: DocumentSnapshot): T {
+function withId<T>(snap: DocSnap): T {
   // 還沒同步的 serverTimestamp 先用本機時間估計，排序和顯示才不會是 null
-  return { ...snap.data({ serverTimestamps: 'estimate' }), id: snap.id } as T;
+  return { ...snapData(snap), id: snap.id } as T;
 }
 
 function byTime(field: string) {

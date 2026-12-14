@@ -1,10 +1,12 @@
 import { defineConfig } from 'vite';
+import preact from '@preact/preset-vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   // Firebase SDK 本身就約 500KB，service worker 會快取起來，第二次開啟不用重新下載
   build: { chunkSizeWarningLimit: 1000 },
   plugins: [
+    preact(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icons/apple-touch-icon.png', 'icons/icon.svg'],
@@ -17,9 +19,8 @@ export default defineConfig({
         scope: '/',
         display: 'standalone',
         orientation: 'any',
-        // 深色主題；正式配色由 UI 設計決定後再改
-        background_color: '#111318',
-        theme_color: '#111318',
+        background_color: '#101512',
+        theme_color: '#101512',
         icons: [
           { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },

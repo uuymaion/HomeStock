@@ -216,6 +216,55 @@ describe('HomeStore（模擬器）', () => {
     expect(errors).toEqual([]);
   });
 
+  it('地圖：傢俱不重疊、牆和門、自訂傢俱樣板全家共用', async () => {
+    const roomId = dad.store.addRoom({ name: '客廳', shared: true, gridW: 4, gridH: 3 });
+    const cabId = dad.store.addCabinet({ roomId, name: '電視櫃', shelfCols: [2] });
+    const cab = dad.store.cabinet(cabId)!;
+    const bed = dad.store.addFurniture(roomId, 'bed'); // 2×3
+    const f = dad.store.getState().furniture.find((x) => x.id === bed)!;
+    expect(dad.store.canPlace(roomId, { x: f.x, y: f.y, w: f.w, h: f.h }, bed)).toBe(true);
+    expect(dad.store.canPlace(roomId, { x: cab.x, y: cab.y, w: 1, h: 1 }, bed)).toBe(false);
+    expect(() => dad.store.addFurniture(roomId, 'bed')).toThrow(/沒有空位/);
+
+    dad.store.addWall(roomId, { x: 0, y: 0, horizontal: true, length: 4 });
+    expect(dad.store.toggleDoor(roomId, { x: 1, y: 3, horizontal: true })).toBe('added');
+    expect(dad.store.toggleDoor(roomId, { x: 1, y: 3, horizontal: true })).toBe('removed');
+    expect(dad.store.minRoomSize(roomId).w).toBe(4);
+
+    const tpl = dad.store.addFurnitureTemplate({ name: '冰箱', icon: 'fridge', w: 1, h: 1 });
+    await waitFor(mom.store, (s) => s.furnitureTemplates.some((t) => t.id === tpl) && s.edges.some((e) => e.roomId === roomId));
+    const fridge = mom.store.addFurniture(roomId, { templateId: tpl });
+    mom.store.deleteFurnitureTemplate(tpl);
+    await waitFor(dad.store, (s) => s.furniture.some((x) => x.id === fridge && x.name === '冰箱') && !s.furnitureTemplates.length);
+    dad.store.deleteRoom(roomId);
+    await waitFor(mom.store, (s) => !s.furniture.some((x) => x.roomId === roomId) && !s.edges.some((e) => e.roomId === roomId));
+    expect(errors).toEqual([]);
+  });
+
+  it('待採購：同一個物品不重複、低於門檻通知、刪除物品後保留項目', async () => {
+    const itemId = dad.store.addItem({ name: '洗衣精', quantity: 3, restockThreshold: 1 });
+    const events: string[] = [];
+    const off = dad.store.onRestockNeeded((e) => events.push(e.item.id));
+    dad.store.changeQuantity(itemId, -1);
+    expect(events).toEqual([]);
+    dad.store.changeQuantity(itemId, -1);
+    expect(events).toEqual([itemId]);
+    off();
+    await waitFor(dad.store, (s) => s.items.some((i) => i.id === itemId && i.quantity === 1));
+    expect(dad.store.restockSuggestions().map((i) => i.id)).toContain(itemId);
+    const a = dad.store.addShopping({ itemId });
+    expect(dad.store.addShopping({ itemId })).toBe(a);
+    expect(dad.store.restockSuggestions().map((i) => i.id)).not.toContain(itemId);
+    const b = mom.store.addShopping({ name: '燈泡', note: '黃光' });
+    await waitFor(dad.store, (s) => s.shopping.some((e) => e.id === b && e.note === '黃光'));
+    dad.store.deleteItem(itemId);
+    await waitFor(mom.store, (s) => s.shopping.some((e) => e.id === a && e.itemId === null && e.name === '洗衣精'));
+    mom.store.deleteShopping(a);
+    mom.store.deleteShopping(b);
+    await waitFor(dad.store, (s) => s.shopping.length === 0);
+    expect(errors).toEqual([]);
+  });
+
   it('建立者移除成員後，對方自動離開家庭', async () => {
     const momUid = mom.store.getState().uid!;
     expect(() => mom.store.removeMember(dad.store.getState().uid!)).toThrow(/只有家庭建立者/);

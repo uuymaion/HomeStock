@@ -179,10 +179,11 @@ export function placementParts(p: Placement, look: LocationLookup): string[] {
       `盒子：${box.name}`,
     ];
   }
-  const room = look.room(p.roomId);
+  const cabinet = look.cabinet(p.cabinetId);
+  // 只給櫃子（例如位置選擇器回傳的 cabinetId + 層格）時，房間從櫃子推得
+  const room = look.room(p.roomId ?? cabinet?.roomId ?? null);
   if (!room) return [];
   const parts = [room.name];
-  const cabinet = look.cabinet(p.cabinetId);
   if (cabinet) {
     parts.push(cabinet.name);
     if (p.shelf != null && p.slot != null) parts.push(cellName(cabinet, p.shelf, p.slot));

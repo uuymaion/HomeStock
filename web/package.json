@@ -13,10 +13,12 @@
     "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
-    "firebase": "^12.19.0"
+    "firebase": "^12.19.0",
+    "preact": "^11.3.0"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",
+    "@preact/preset-vite": "^2.10.6",
     "firebase-tools": "^15.39.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",

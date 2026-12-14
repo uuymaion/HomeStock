@@ -181,3 +181,58 @@ export type ItemStatus =
   | { kind: 'expiringSoon'; days: number } // 還剩幾天到期（0＝今天到期）
   | { kind: 'useDue' } // 該使用了
   | { kind: 'restock' }; // 該補貨
+
+// ───────────────────────── 地圖 ─────────────────────────
+
+/** 內建傢俱；custom＝從自訂傢俱樣板放上去的 */
+export type FurnitureKind = 'table' | 'bed' | 'chair' | 'custom';
+
+/** families/{familyId}/furniture/{id}：地圖上的傢俱（只當擺設，不能放東西） */
+export interface Furniture extends WithId, Visibility, Stamped {
+  roomId: string;
+  kind: FurnitureKind;
+  /** 自訂傢俱的名稱和圖示（從樣板複製過來，刪掉樣板也不受影響） */
+  name: string | null;
+  icon: string | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** 旋轉 90°：佔的格子寬高對調 */
+  rotated: boolean;
+}
+
+/** families/{familyId}/furnitureTemplates/{id}：自訂傢俱樣板，全家共用 */
+export interface FurnitureTemplate extends WithId {
+  name: string;
+  icon: string;
+  w: number;
+  h: number;
+  createdAt: Timestamp;
+}
+
+/**
+ * families/{familyId}/edges/{id}：牆或門，畫在格線上、不佔格子。
+ * 從格線交叉點 (x, y) 開始，往右（horizontal）或往下延伸 length 格。
+ */
+export interface Edge extends WithId, Visibility {
+  roomId: string;
+  kind: 'wall' | 'door';
+  x: number;
+  y: number;
+  horizontal: boolean;
+  length: number;
+  createdAt: Timestamp;
+}
+
+// ───────────────────────── 待採購 ─────────────────────────
+
+/** families/{familyId}/shopping/{id} */
+export interface ShoppingEntry extends WithId, Visibility {
+  name: string;
+  /** 對應家裡已有的物品；null＝家裡原本沒有的新東西 */
+  itemId: string | null;
+  note: string | null;
+  createdBy: string;
+  createdAt: Timestamp;
+}

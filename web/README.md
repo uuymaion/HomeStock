@@ -1,10 +1,23 @@
-# HomeStock 網頁版（PWA）— 底層
+# HomeStock 網頁版（PWA）
 
-這個資料夾是 HomeStock 網頁版的**底層**：資料結構、Firebase 讀寫、家庭功能、PWA 骨架與離線快取。
-**還沒有 UI 畫面**；`index.html` 目前只顯示連線狀態。設計好的畫面只要呼叫 `src/index.ts` 匯出的 API 就能讀寫資料。
+HomeStock 網頁版：全部畫面 + 資料結構、Firebase 讀寫、家庭功能、PWA 離線快取。
+預設是**示範模式**：不用 Firebase、不用網路，假資料存在瀏覽器裡，打開就能試。
 
-- 語言／工具：TypeScript、Vite、Firebase JS SDK 12、vite-plugin-pwa
-- 不綁 UI 框架：React、Vue、Svelte 或原生 JS 都能接
+## 在自己電腦上跑（示範模式）
+
+需要先裝 [Node.js](https://nodejs.org)（20 以上）。
+
+```bash
+cd HomeStock/web          # 換成你 clone 下來的位置
+npm install
+npm run dev
+```
+
+打開 http://localhost:5173 ，按「直接進入示範家庭」（代碼 `HSTK26`、密碼 `1234`）。
+Windows PowerShell 如果出現「無法載入 npm.ps1」，把 `npm` 改成 `npm.cmd`（例如 `npm.cmd install`、`npm.cmd run dev`）。
+設定 → 資料 →「重設示範資料」可以回到第一次開啟的狀態。
+
+- 語言／工具：TypeScript、Vite、Preact、Firebase JS SDK 12、vite-plugin-pwa
 - 和 iOS 版（`../HomeStock/`）是不同的資料結構，兩者不共用資料
 
 ## 目錄
@@ -18,7 +31,10 @@
 | `src/photos.ts` | 照片壓縮、轉成 `<img>` 網址 |
 | `src/pwa.ts` | Service worker 註冊、離線狀態 |
 | `src/firebase.ts` | Firebase 初始化（離線快取、模擬器） |
-| `src/main.ts` | 暫時的入口，UI 做好後替換 |
+| `src/main.tsx` | 入口：載入樣式、註冊 service worker、掛上 App |
+| `src/ui/` | 畫面：`App.tsx`（路由、導覽）、`screens/`（各頁）、`RoomMap.tsx`（木地板網格地圖）、`LocationPicker.tsx`（同頁選位置）、`styles.css`（配色與元件） |
+| `src/db.ts` | 資料存取轉接層：同一套程式可以接 Firebase 或示範用的假資料庫 |
+| `src/fake/` | 示範模式：`fakeDb.ts`（存在 localStorage 的假 Firestore）、`seed.ts`（示範家庭資料） |
 | `firestore.rules` | 資料庫安全規則 |
 | `tests/` | 測試（純邏輯、規則、完整流程） |
 
@@ -27,7 +43,7 @@
 ```bash
 cd web
 npm install
-npm run dev          # 開發伺服器（需要先設定 .env.local，或用下面的模擬器）
+npm run dev          # 開發伺服器（預設示範模式；連 Firebase 見下方）
 npm test             # 純邏輯測試
 npm run test:rules   # 在 Firebase 模擬器上測安全規則和完整流程（需要 Java 21+）
 npm run build        # 產生 dist/（正式版，含 service worker）
@@ -40,12 +56,20 @@ npm run emulators                       # 一個終端機
 VITE_USE_EMULATOR=true npm run dev      # 另一個終端機
 ```
 
-開發模式下，瀏覽器主控台可以用 `window.homestock` 直接呼叫所有 API 測試。
+## 切換資料模式
+
+`VITE_DATA_MODE` 決定資料存哪裡（寫在 `.env.local`）：
+
+| 值 | 資料 |
+|---|---|
+| `demo` | 假資料，只存在這個瀏覽器，不連網路 |
+| `firebase` | 連 Firebase（要填好下面的設定） |
+| 不設定 | 有填 Firebase 設定（或開模擬器）就用 Firebase，否則用示範模式 |
 
 ## 連接 Firebase（之後做）
 
 1. [Firebase 主控台](https://console.firebase.google.com) → 專案設定 → 你的應用程式 → 新增 **Web** 應用程式，複製 `firebaseConfig`
-2. 把 `.env.example` 複製成 `.env.local`，填入 `firebaseConfig` 的值
+2. 把 `.env.example` 複製成 `.env.local`，填入 `firebaseConfig` 的值，並把 `VITE_DATA_MODE` 改成 `firebase`
 3. **Authentication** → 登入方式 → 啟用「匿名」
 4. **Firestore Database** → 建立資料庫（台灣建議 `asia-east1`，正式版模式）
 5. Firestore → **規則**：貼上 `firestore.rules` 的內容並發布
@@ -153,9 +177,22 @@ const photos = await store.getPhotos(itemId);  // 詳情頁看全部
 - 使用週期的「月」是真正的日曆月（1/31 加 1 個月是 2/28）。
 - 「最近用過的房間」記在各自的裝置上，不同步。
 
+## 畫面
+
+| 網址 | 畫面 |
+|---|---|
+| `#/` | 首頁：搜尋、分類、篩選／排序、需要處理、全部物品 |
+| `#/item/new`、`#/item/{id}`、`#/item/{id}/edit` | 新增（同頁選位置、照片）、詳情、編輯 |
+| `#/map/{roomId}` | 地圖：檢視／編輯（移動、畫牆、放門）、傢俱、櫃子 |
+| `#/locations`、`#/locations/room/{id}` | 位置清單、房間內容 |
+| `#/cabinet/{id}`、`#/box/{id}` | 櫃子內部、盒子 |
+| `#/furniture` | 自訂傢俱樣板 |
+| `#/shopping` | 待採購（手機滑動；有滑鼠時顯示按鈕） |
+| `#/settings`、`#/settings/tags`、`#/settings/family` | 設定、標籤管理、家庭管理 |
+
+地圖、傢俱、牆門、待採購的 API：`addFurniture(roomId, 'table'|'bed'|'chair'|{ templateId })`、`updateFurnitureLayout`、`deleteFurniture`、`addFurnitureTemplate`、`deleteFurnitureTemplate`、`addWall`、`toggleDoor`、`edgeAt`、`deleteEdge`、`minRoomSize`、`addShopping({ name } | { itemId })`、`updateShopping`、`deleteShopping`、`restockSuggestions()`。
+
 ## 之後才做
 
-- 地圖：傢俱、自訂傢俱樣板、牆和門（櫃子已經有地圖位置欄位）
-- 提醒通知：打算用 GitHub Actions 每天檢查，發到 Discord；`onRestockNeeded()` 已經會在數量降到門檻時通知
-- 待採購清單
-- AI 拍照辨識
+- 提醒通知：打算用 GitHub Actions 每天檢查，發到 Discord；設定頁的通知時間已經會存起來，`onRestockNeeded()` 已經會在數量降到門檻時通知
+- AI 拍照辨識：新增物品頁有入口（標示「即將推出」），設定頁有預留的 API 金鑰欄位

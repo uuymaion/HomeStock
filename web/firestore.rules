@@ -166,6 +166,46 @@ service cloud.firestore {
           && request.resource.data.roomId is string;
       }
 
+      match /furniture/{furnitureId} {
+        allow read: if isMember() && canRead();
+        allow delete: if isMember() && canSee(resource.data);
+        allow create, update: if isMember()
+          && (resource == null || canSee(resource.data))
+          && visibilityOk(request.resource.data)
+          && request.resource.data.roomId is string
+          && request.resource.data.kind in ['table', 'bed', 'chair', 'custom'];
+      }
+
+      // 牆和門
+      match /edges/{edgeId} {
+        allow read: if isMember() && canRead();
+        allow delete: if isMember() && canSee(resource.data);
+        allow create, update: if isMember()
+          && (resource == null || canSee(resource.data))
+          && visibilityOk(request.resource.data)
+          && request.resource.data.roomId is string
+          && request.resource.data.kind in ['wall', 'door']
+          && request.resource.data.length is int && request.resource.data.length >= 1;
+      }
+
+      // 自訂傢俱樣板：全家共用
+      match /furnitureTemplates/{templateId} {
+        allow read, delete: if isMember();
+        allow create, update: if isMember()
+          && isNonEmptyString(request.resource.data.name, 20)
+          && request.resource.data.icon is string;
+      }
+
+      // 待採購清單：連到私人物品的項目跟著物品
+      match /shopping/{entryId} {
+        allow read: if isMember() && canRead();
+        allow delete: if isMember() && canSee(resource.data);
+        allow create, update: if isMember()
+          && (resource == null || canSee(resource.data))
+          && visibilityOk(request.resource.data)
+          && isNonEmptyString(request.resource.data.name, 100);
+      }
+
       match /items/{itemId} {
         allow read: if isMember() && canRead();
         allow delete: if isMember() && canSee(resource.data);

@@ -24,6 +24,20 @@ export const firebaseConfig: FirebaseOptions = {
 /** .env.local 還沒填 Firebase 設定時為 false */
 export const isFirebaseConfigured = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId);
 
+export type DataMode = 'demo' | 'firebase';
+
+/**
+ * 資料模式：
+ * - demo：示範模式，假資料存在這台電腦的瀏覽器，不連網路
+ * - firebase：正式模式，資料存在 Firebase，全家同步
+ * 由 .env.local 的 VITE_DATA_MODE 決定；沒寫時，有填 Firebase 設定（或用模擬器）就用 firebase，否則用 demo。
+ */
+export const dataMode: DataMode = (() => {
+  const v = env.VITE_DATA_MODE;
+  if (v === 'demo' || v === 'firebase') return v;
+  return isFirebaseConfigured || env.VITE_USE_EMULATOR === 'true' ? 'firebase' : 'demo';
+})();
+
 export interface FirebaseHandles {
   app: FirebaseApp;
   auth: Auth;
