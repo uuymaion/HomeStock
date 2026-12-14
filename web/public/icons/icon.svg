@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 暫時的圖示，等 UI 設計決定後替換 -->
+  <rect width="512" height="512" fill="#111318"/>
+  <path d="M256 96 L416 224 V416 H96 V224 Z" fill="none" stroke="#8b9cff" stroke-width="28" stroke-linejoin="miter"/>
+  <rect x="176" y="272" width="72" height="72" fill="#8b9cff"/>
+  <rect x="264" y="272" width="72" height="72" fill="#8b9cff" opacity="0.6"/>
+  <rect x="176" y="360" width="160" height="28" fill="#8b9cff" opacity="0.35"/>
+</svg>
