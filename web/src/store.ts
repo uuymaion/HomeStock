@@ -37,6 +37,7 @@ import {
   clampSlot,
   isValidFamilyCode,
   isValidShelfCols,
+  hasStorage,
   isValidSlot,
   itemStatuses,
   joinKey,
@@ -54,7 +55,6 @@ import type {
   Box,
   Cabinet,
   Edge,
-  Furniture,
   FurnitureKind,
   FurnitureTemplate,
   ShoppingEntry,
@@ -109,11 +109,11 @@ export interface HomeState {
   tags: Tag[];
   /** 以下都只包含「自己看得到的」：全家共用的 + 自己的私人資料。依建立時間排序 */
   rooms: Room[];
+  /** 地圖上所有的傢俱（櫃子、床、桌子……）；shelfCols 不是空的就可以放東西 */
   cabinets: Cabinet[];
   boxes: Box[];
   items: Item[];
-  /** 地圖上的傢俱、牆和門 */
-  furniture: Furniture[];
+  /** 地圖上的牆和門（傢俱在 cabinets） */
   edges: Edge[];
   /** 自訂傢俱樣板（全家共用） */
   furnitureTemplates: FurnitureTemplate[];
@@ -168,7 +168,7 @@ const MAX_RECENT_ROOMS = 10;
 /** Firestore 一個 batch 最多 500 筆，留一點餘裕 */
 const BATCH_LIMIT = 450;
 
-const VISIBLE_KEYS = ['rooms', 'cabinets', 'boxes', 'items', 'furniture', 'edges', 'shopping'] as const;
+const VISIBLE_KEYS = ['rooms', 'cabinets', 'boxes', 'items', 'edges', 'shopping'] as const;
 const ALL_KEYS = ['members', 'tags', 'furnitureTemplates'] as const;
 type VisibleKey = (typeof VISIBLE_KEYS)[number];
 type AllKey = (typeof ALL_KEYS)[number];
@@ -185,7 +185,6 @@ const EMPTY_STATE: HomeState = {
   cabinets: [],
   boxes: [],
   items: [],
-  furniture: [],
   edges: [],
   furnitureTemplates: [],
   shopping: [],
@@ -477,7 +476,6 @@ export class HomeStore {
       cabinets: [],
       boxes: [],
       items: [],
-      furniture: [],
       edges: [],
       furnitureTemplates: [],
       shopping: [],
@@ -555,7 +553,9 @@ export class HomeStore {
         else base.set(id, data);
       }
     }
-    this.setState({ [key]: [...base.values()].sort(byTime(timeField)) } as Partial<HomeState>);
+    let list = [...base.values()].sort(byTime(timeField));
+    if (key === 'cabinets' || key === 'furnitureTemplates') list = list.map(normalizeFurniture);
+    this.setState({ [key]: list } as Partial<HomeState>);
   }
 
   /** 新增一份文件：寫入（離線也可以），並立刻出現在 state 裡。回傳文件 ID */
@@ -600,8 +600,14 @@ export class HomeStore {
     return this.state.tags.filter((t) => t.kind === kind);
   }
 
+  /** 房間裡所有的傢俱 */
   cabinetsIn(roomId: string): Cabinet[] {
     return this.state.cabinets.filter((c) => c.roomId === roomId);
+  }
+
+  /** 房間裡可以放東西的傢俱 */
+  storageIn(roomId: string): Cabinet[] {
+    return this.cabinetsIn(roomId).filter(hasStorage);
   }
 
   /** 直接放在房間地上的盒子 */
@@ -758,13 +764,12 @@ export class HomeStore {
     this.commitMany(ops, '儲存房間失敗');
   }
 
-  /** 刪除房間：櫃子和盒子一起刪除，物品保留但變成「未指定位置」 */
+  /** 刪除房間：傢俱和盒子一起刪除，物品保留但變成「未指定位置」 */
   deleteRoom(id: string) {
     const room = this.must(this.room(id), '房間');
     const ops: BatchOp[] = [(b) => b.delete(this.ref('rooms', room.id))];
     for (const c of this.cabinetsIn(room.id)) ops.push((b) => b.delete(this.ref('cabinets', c.id)));
     for (const x of this.state.boxes.filter((x) => x.roomId === room.id)) ops.push((b) => b.delete(this.ref('boxes', x.id)));
-    for (const f of this.furnitureIn(room.id)) ops.push((b) => b.delete(this.ref('furniture', f.id)));
     for (const e of this.edgesIn(room.id)) ops.push((b) => b.delete(this.ref('edges', e.id)));
     for (const i of this.state.items.filter((i) => i.roomId === room.id)) {
       ops.push((b) => b.update(this.ref('items', i.id), stamp({ roomId: null, cabinetId: null, shelf: null, slot: null, boxId: null })));
@@ -772,17 +777,50 @@ export class HomeStore {
     this.commitMany(ops, '刪除房間失敗');
   }
 
-  // ───────────────────────── 櫃子 ─────────────────────────
+  // ───────────────────────── 傢俱（含可以放東西的櫃子） ─────────────────────────
 
-  /** 新增櫃子。shelfCols＝每層格數，例如 [3, 2, 2]。自動擺在地圖上第一個空位 */
-  addCabinet(input: { roomId: string; name: string; shelfCols: number[] }): string {
+  /**
+   * 放一件傢俱：內建種類（例如 'cabinet'、'bed'）或自訂樣板 { templateId }。
+   * 名稱預設是種類（或樣板）名稱；可以放東西的設定也從種類或樣板帶入。
+   * 自動擺在第一個空位，沒有空位丟出錯誤。
+   */
+  addFurniture(roomId: string, kind: FurnitureKind | { templateId: string }, opts: { name?: string } = {}): string {
+    const room = this.must(this.room(roomId), '房間');
+    let fields: { kind: FurnitureKind; name: string; w: number; h: number; shelfCols: number[]; shelfNames: (string | null)[] };
+    if (typeof kind === 'string') {
+      const b = BUILTIN_FURNITURE[kind];
+      if (!b) throw new HomeError('invalid', '傢俱類型不正確');
+      fields = { kind, name: b.name, w: b.w, h: b.h, shelfCols: [...b.shelfCols], shelfNames: b.shelfCols.map(() => null) };
+    } else {
+      const t = this.must(this.state.furnitureTemplates.find((t) => t.id === kind.templateId), '自訂傢俱');
+      fields = { kind: t.kind, name: t.name, w: t.w, h: t.h, shelfCols: [...t.shelfCols], shelfNames: fixShelfNames(t.shelfNames, t.shelfCols.length) };
+    }
+    if (opts.name !== undefined) fields.name = requireName(opts.name, '傢俱名稱');
+    const spot = this.freeSpot(room, fields.w, fields.h);
+    if (!spot) throw new HomeError('invalid', '地板上沒有空位了，先把地板調大或移開其他東西');
+    return this.createDoc('cabinets', {
+      roomId: room.id,
+      ...fields,
+      ...spot,
+      rotated: false,
+      shared: room.shared,
+      ownerUid: room.ownerUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  /** 新增可以放東西的櫃子（2×1）。shelfCols＝每層格數，例如 [3, 2, 2]。擺在第一個空位，沒空位就放左上角 */
+  addCabinet(input: { roomId: string; name: string; shelfCols: number[]; shelfNames?: (string | null)[] }): string {
     const room = this.must(this.room(input.roomId), '房間');
     requireShelfCols(input.shelfCols);
     const spot = this.freeSpot(room, 2, 1) ?? { x: 0, y: 0 };
-    const id = this.createDoc('cabinets', {
+    return this.createDoc('cabinets', {
       roomId: room.id,
-      name: requireName(input.name, '櫃子名稱'),
+      kind: 'cabinet',
+      name: requireName(input.name, '傢俱名稱'),
       shelfCols: [...input.shelfCols],
+      shelfNames: fixShelfNames(input.shelfNames, input.shelfCols.length),
       x: spot.x,
       y: spot.y,
       w: 2,
@@ -793,23 +831,32 @@ export class HomeStore {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    return id;
   }
 
-  /** 改名、改層格。格子變少時，多出來那幾格的東西移到最接近的格子 */
-  updateCabinet(id: string, patch: { name?: string; shelfCols?: number[] }) {
-    const cabinet = this.must(this.cabinet(id), '櫃子');
+  /**
+   * 改名、改外觀、改層格和層名。
+   * shelfCols 給空陣列＝不能放東西：裡面的盒子和物品移到同一個房間的地上。
+   * 格子變少時，多出來那幾格的東西移到最接近的格子。
+   */
+  updateCabinet(id: string, patch: { name?: string; kind?: FurnitureKind; shelfCols?: number[]; shelfNames?: (string | null)[] }) {
+    const cabinet = this.must(this.cabinet(id), '傢俱');
     const data: DocumentData = {};
-    if (patch.name !== undefined) data.name = requireName(patch.name, '櫃子名稱');
+    if (patch.name !== undefined) data.name = requireName(patch.name, '傢俱名稱');
+    if (patch.kind !== undefined) {
+      if (!BUILTIN_FURNITURE[patch.kind]) throw new HomeError('invalid', '傢俱類型不正確');
+      data.kind = patch.kind;
+    }
     const ops: BatchOp[] = [];
+    const cols = patch.shelfCols ?? cabinet.shelfCols;
     if (patch.shelfCols) {
-      const cols = patch.shelfCols;
-      requireShelfCols(cols);
+      if (cols.length) requireShelfCols(cols);
       data.shelfCols = [...cols];
-      const fix = <T extends { shelf: number | null; slot: number | null }>(x: T) =>
-        x.shelf != null && x.slot != null && !isValidSlot({ ...cabinet, shelfCols: cols }, x.shelf, x.slot)
+      const fix = <T extends { shelf: number | null; slot: number | null }>(x: T): DocumentData | null => {
+        if (!cols.length) return { cabinetId: null, shelf: null, slot: null };
+        return x.shelf != null && x.slot != null && !isValidSlot({ ...cabinet, shelfCols: cols }, x.shelf, x.slot)
           ? clampSlot(cols, x.shelf, x.slot)
           : null;
+      };
       for (const box of this.state.boxes.filter((b) => b.cabinetId === id)) {
         const to = fix(box);
         if (to) ops.push((b) => b.update(this.ref('boxes', box.id), stamp(to)));
@@ -819,13 +866,14 @@ export class HomeStore {
         if (to) ops.push((b) => b.update(this.ref('items', item.id), stamp(to)));
       }
     }
+    if (patch.shelfNames || patch.shelfCols) data.shelfNames = fixShelfNames(patch.shelfNames ?? cabinet.shelfNames, cols.length);
     ops.unshift((b) => b.update(this.ref('cabinets', id), stamp(data)));
-    this.commitMany(ops, '儲存櫃子失敗');
+    this.commitMany(ops, '儲存傢俱失敗');
   }
 
   /** 地圖上的位置和大小。不檢查重疊，先用 canPlace() 判斷 */
   updateCabinetLayout(id: string, layout: { x: number; y: number; w: number; h: number; rotated: boolean }) {
-    this.must(this.cabinet(id), '櫃子');
+    this.must(this.cabinet(id), '傢俱');
     checkLayout(layout);
     const { x, y, w, h, rotated } = layout;
     const batch = writeBatch(this.db);
@@ -833,9 +881,9 @@ export class HomeStore {
     this.commit(batch);
   }
 
-  /** 把櫃子搬到另一個房間，裡面的盒子和物品跟著走 */
+  /** 把傢俱搬到另一個房間，裡面的盒子和物品跟著走 */
   moveCabinet(id: string, roomId: string) {
-    const cabinet = this.must(this.cabinet(id), '櫃子');
+    const cabinet = this.must(this.cabinet(id), '傢俱');
     const room = this.must(this.room(roomId), '房間');
     if (cabinet.roomId === room.id) return;
     const fp = footprint(cabinet);
@@ -848,22 +896,22 @@ export class HomeStore {
     for (const item of this.state.items.filter((i) => i.cabinetId === id || (i.boxId && boxIds.has(i.boxId)))) {
       ops.push(...this.itemVisibilityOps(item, vis, { roomId: room.id }));
     }
-    this.commitMany(ops, '移動櫃子失敗');
+    this.commitMany(ops, '移動傢俱失敗');
   }
 
-  /** 刪除櫃子：裡面的盒子和物品留在同一個房間的地上 */
+  /** 刪除傢俱：裡面的盒子和物品留在同一個房間的地上 */
   deleteCabinet(id: string) {
-    this.must(this.cabinet(id), '櫃子');
+    this.must(this.cabinet(id), '傢俱');
     const ops: BatchOp[] = [(b) => b.delete(this.ref('cabinets', id))];
     const off = { cabinetId: null, shelf: null, slot: null };
     for (const box of this.state.boxes.filter((b) => b.cabinetId === id)) ops.push((b) => b.update(this.ref('boxes', box.id), stamp(off)));
     for (const item of this.state.items.filter((i) => i.cabinetId === id && i.boxId == null)) {
       ops.push((b) => b.update(this.ref('items', item.id), stamp(off)));
     }
-    this.commitMany(ops, '刪除櫃子失敗');
+    this.commitMany(ops, '刪除傢俱失敗');
   }
 
-  /** 這個範圍能不能放：不能超出地板，也不能和其他櫃子重疊 */
+  /** 這個範圍能不能放：不能超出地板，也不能和其他傢俱重疊 */
   canPlace(roomId: string, rect: Rect, excludingId?: string): boolean {
     const room = this.room(roomId);
     if (!room) return false;
@@ -881,9 +929,9 @@ export class HomeStore {
     return null;
   }
 
-  /** 房間裡被櫃子和傢俱佔用的格子（旋轉過的會寬高對調） */
+  /** 房間裡被傢俱佔用的格子（旋轉過的會寬高對調） */
   occupied(roomId: string, excludingId?: string): Rect[] {
-    return [...this.cabinetsIn(roomId), ...this.furnitureIn(roomId)].filter((x) => x.id !== excludingId).map(footprint);
+    return this.cabinetsIn(roomId).filter((x) => x.id !== excludingId).map(footprint);
   }
 
   /** 地板最小能縮到多大（不能把已經擺好的東西、牆和門擠出去） */
@@ -898,63 +946,21 @@ export class HomeStore {
     return { w, h };
   }
 
-  // ───────────────────────── 傢俱 ─────────────────────────
+  // ───────────────────────── 自訂傢俱樣板 ─────────────────────────
 
-  furnitureIn(roomId: string): Furniture[] {
-    return this.state.furniture.filter((f) => f.roomId === roomId);
-  }
-
-  /** 放一件傢俱：內建（桌子、床、椅子）或自訂樣板的 ID。自動擺在第一個空位，沒有空位丟出錯誤 */
-  addFurniture(roomId: string, kind: Exclude<FurnitureKind, 'custom'> | { templateId: string }): string {
-    const room = this.must(this.room(roomId), '房間');
-    let fields: { kind: FurnitureKind; name: string | null; icon: string | null; w: number; h: number };
-    if (typeof kind === 'string') {
-      const size = BUILTIN_FURNITURE[kind];
-      if (!size) throw new HomeError('invalid', '傢俱類型不正確');
-      fields = { kind, name: null, icon: null, w: size.w, h: size.h };
-    } else {
-      const t = this.must(this.state.furnitureTemplates.find((t) => t.id === kind.templateId), '自訂傢俱');
-      fields = { kind: 'custom', name: t.name, icon: t.icon, w: t.w, h: t.h };
-    }
-    const spot = this.freeSpot(room, fields.w, fields.h);
-    if (!spot) throw new HomeError('invalid', '地板上沒有空位了，先把地板調大或移開其他東西');
-    return this.createDoc('furniture', {
-      roomId: room.id,
-      ...fields,
-      ...spot,
-      rotated: false,
-      shared: room.shared,
-      ownerUid: room.ownerUid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  /** 移動、調整大小、旋轉傢俱。不檢查重疊，先用 canPlace() 判斷 */
-  updateFurnitureLayout(id: string, layout: { x: number; y: number; w: number; h: number; rotated: boolean }) {
-    this.must(this.state.furniture.find((f) => f.id === id), '傢俱');
-    checkLayout(layout);
-    const batch = writeBatch(this.db);
-    batch.update(this.ref('furniture', id), stamp({ ...layout, rotated: !!layout.rotated }));
-    this.commit(batch);
-  }
-
-  deleteFurniture(id: string) {
-    this.must(this.state.furniture.find((f) => f.id === id), '傢俱');
-    const batch = writeBatch(this.db);
-    batch.delete(this.ref('furniture', id));
-    this.commit(batch);
-  }
-
-  /** 新增自訂傢俱樣板（全家共用） */
-  addFurnitureTemplate(input: { name: string; icon: string; w: number; h: number }): string {
+  /** 新增自訂傢俱樣板（全家共用）：外觀、大小、可以放東西的層格和層名 */
+  addFurnitureTemplate(input: { name: string; kind: FurnitureKind; w: number; h: number; shelfCols?: number[]; shelfNames?: (string | null)[] }): string {
     checkLayout({ x: 0, y: 0, w: input.w, h: input.h });
-    if (!input.icon) throw new HomeError('invalid', '請選擇圖示');
+    if (!BUILTIN_FURNITURE[input.kind]) throw new HomeError('invalid', '請選擇外觀');
+    const cols = input.shelfCols ?? [];
+    if (cols.length) requireShelfCols(cols);
     return this.createDoc('furnitureTemplates', {
       name: requireName(input.name, '傢俱名稱', 20),
-      icon: input.icon,
+      kind: input.kind,
       w: input.w,
       h: input.h,
+      shelfCols: [...cols],
+      shelfNames: fixShelfNames(input.shelfNames, cols.length),
       createdAt: serverTimestamp(),
     });
   }
@@ -1127,8 +1133,8 @@ export class HomeStore {
 
   private resolveBoxPlacement(p: Partial<Placement>) {
     if (p.cabinetId) {
-      const cabinet = this.must(this.cabinet(p.cabinetId), '櫃子');
-      if (!isValidSlot(cabinet, p.shelf ?? null, p.slot ?? null)) throw new HomeError('invalid', '櫃子沒有這一格');
+      const cabinet = this.must(this.cabinet(p.cabinetId), '傢俱');
+      if (!isValidSlot(cabinet, p.shelf ?? null, p.slot ?? null)) throw new HomeError('invalid', '這件傢俱沒有這一格');
       return {
         roomId: cabinet.roomId,
         cabinetId: cabinet.id,
@@ -1270,8 +1276,8 @@ export class HomeStore {
       return { roomId: box.roomId, cabinetId: null, shelf: null, slot: null, boxId: box.id, shared: box.shared, ownerUid: box.ownerUid };
     }
     if (p?.cabinetId) {
-      const cabinet = this.must(this.cabinet(p.cabinetId), '櫃子');
-      if (!isValidSlot(cabinet, p.shelf ?? null, p.slot ?? null)) throw new HomeError('invalid', '櫃子沒有這一格');
+      const cabinet = this.must(this.cabinet(p.cabinetId), '傢俱');
+      if (!isValidSlot(cabinet, p.shelf ?? null, p.slot ?? null)) throw new HomeError('invalid', '這件傢俱沒有這一格');
       return {
         roomId: cabinet.roomId,
         cabinetId: cabinet.id,
@@ -1437,7 +1443,6 @@ export class HomeStore {
     const ops: BatchOp[] = [];
     for (const c of this.cabinetsIn(room.id)) ops.push((b) => b.update(this.ref('cabinets', c.id), stamp(vis)));
     for (const x of this.state.boxes.filter((x) => x.roomId === room.id)) ops.push((b) => b.update(this.ref('boxes', x.id), stamp(vis)));
-    for (const f of this.furnitureIn(room.id)) ops.push((b) => b.update(this.ref('furniture', f.id), stamp(vis)));
     for (const e of this.edgesIn(room.id)) ops.push((b) => b.update(this.ref('edges', e.id), vis));
     for (const i of this.state.items.filter((i) => i.roomId === room.id)) ops.push(...this.itemVisibilityOps(i, vis));
     return ops;
@@ -1523,12 +1528,41 @@ export interface Rect {
   h: number;
 }
 
-/** 內建傢俱的預設大小 */
-export const BUILTIN_FURNITURE: Record<Exclude<FurnitureKind, 'custom'>, { w: number; h: number; name: string }> = {
-  table: { w: 2, h: 1, name: '桌子' },
-  bed: { w: 2, h: 3, name: '床' },
-  chair: { w: 1, h: 1, name: '椅子' },
+/** 內建傢俱：名稱、預設大小、預設的層格（空陣列＝不能放東西）。順序就是「新增傢俱」裡的順序 */
+export const BUILTIN_FURNITURE: Record<FurnitureKind, { name: string; w: number; h: number; shelfCols: number[] }> = {
+  cabinet: { name: '櫃子', w: 2, h: 1, shelfCols: [2, 2, 2] },
+  shelf: { name: '層架', w: 2, h: 1, shelfCols: [2, 2, 2] },
+  bed: { name: '床', w: 2, h: 3, shelfCols: [] },
+  table: { name: '桌子', w: 2, h: 1, shelfCols: [] },
+  chair: { name: '椅子', w: 1, h: 1, shelfCols: [] },
+  desk: { name: '書桌', w: 2, h: 1, shelfCols: [] },
+  sofa: { name: '沙發', w: 3, h: 1, shelfCols: [] },
+  tv: { name: '電視', w: 2, h: 1, shelfCols: [] },
+  fridge: { name: '冰箱', w: 1, h: 1, shelfCols: [] },
+  washer: { name: '洗衣機', w: 1, h: 1, shelfCols: [] },
+  toilet: { name: '馬桶', w: 1, h: 1, shelfCols: [] },
+  bath: { name: '浴缸', w: 2, h: 1, shelfCols: [] },
+  plant: { name: '盆栽', w: 1, h: 1, shelfCols: [] },
 };
+
+export const FURNITURE_KINDS = Object.keys(BUILTIN_FURNITURE) as FurnitureKind[];
+
+/** 讀進來的傢俱和樣板補上預設值（舊資料可能少欄位） */
+function normalizeFurniture<T extends DocumentData>(d: T): T {
+  const kind = d.kind in BUILTIN_FURNITURE ? d.kind : 'cabinet';
+  const shelfCols = Array.isArray(d.shelfCols) ? d.shelfCols : [];
+  const shelfNames = fixShelfNames(d.shelfNames, shelfCols.length, false);
+  return { ...d, kind, shelfCols, shelfNames };
+}
+
+/** 層名陣列對齊層數：多的截掉、少的補 null、空白變 null */
+function fixShelfNames(names: (string | null)[] | undefined, length: number, strict = true): (string | null)[] {
+  return Array.from({ length }, (_, i) => {
+    const n = normalizeName(typeof names?.[i] === 'string' ? names[i]! : '');
+    if (strict && n.length > 20) throw new HomeError('invalid', '層名最多 20 個字');
+    return n || null;
+  });
+}
 
 /** 在地板上實際佔的格子（旋轉 90° 時寬高對調） */
 export function footprint(x: { x: number; y: number; w: number; h: number; rotated: boolean }): Rect {
@@ -1566,7 +1600,7 @@ function requireName(value: string, what: string, max = 50): string {
 }
 
 function requireShelfCols(cols: number[]) {
-  if (!Array.isArray(cols) || !isValidShelfCols(cols)) throw new HomeError('invalid', '櫃子至少要 1 層，每層至少 1 格');
+  if (!Array.isArray(cols) || !isValidShelfCols(cols)) throw new HomeError('invalid', '可以放東西的傢俱至少要 1 層，每層至少 1 格');
 }
 
 function isNonNegInt(n: unknown): n is number {

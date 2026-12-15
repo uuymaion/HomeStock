@@ -1,6 +1,6 @@
-// 櫃子的層 × 格：逐層顯示，每層格數可以不同。
+// 傢俱的層 × 格：逐層顯示，每層格數可以不同；層名可以自訂（沒取名就是「第 N 層」）。
 
-import type { Cabinet } from '../index';
+import { shelfLabel, type Cabinet } from '../index';
 import { store } from './core';
 
 export function SlotGrid(props: {
@@ -15,7 +15,7 @@ export function SlotGrid(props: {
     <div class="slot-grid">
       {c.shelfCols.map((cols, shelf) => (
         <div class="shelf" key={shelf}>
-          <div class="shelf-label">第 {shelf + 1} 層</div>
+          <div class="shelf-label">{shelfLabel(c, shelf)}</div>
           {Array.from({ length: cols }, (_, slot) => {
             const boxes = store.boxesAt(c.id, shelf, slot);
             const count = store.itemCountInCabinet(c.id, shelf, slot);

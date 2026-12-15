@@ -3,9 +3,11 @@ import { Timestamp } from 'firebase/firestore';
 import { describe, expect, it } from 'vitest';
 import {
   addUsageInterval,
+  cellName,
   clampSlot,
   CODE_CHARS,
   daysBetween,
+  hasStorage,
   isValidFamilyCode,
   isValidShelfCols,
   isValidSlot,
@@ -14,8 +16,10 @@ import {
   matchesText,
   nextUseDate,
   normalizeFamilyCode,
+  placementParts,
   placementText,
   randomFamilyCode,
+  shelfLabel,
   statusText,
   urgencyTime,
   usageText,
@@ -169,6 +173,19 @@ describe('位置', () => {
     expect(placementText({ ...empty, roomId: 'r1', cabinetId: 'c1', shelf: 0, slot: 1 }, look)).toBe('浴室 › 鏡櫃 › 第 1 層第 2 格');
     expect(placementText({ ...empty, roomId: 'r1', cabinetId: 'c1', shelf: 2, slot: 0 }, look)).toBe('浴室 › 鏡櫃 › 第 3 層');
     expect(placementText({ ...empty, boxId: 'b1' }, look)).toBe('浴室 › 鏡櫃 › 第 2 層第 1 格 › 盒子：棉花棒');
+  });
+
+  it('自訂層名：「上層 › 第 1 格」；只有 1 格的層只顯示層名；空白回到預設', () => {
+    const named = { ...cabinet, shelfNames: ['上層', '  ', '抽屜'] } as Cabinet;
+    expect(cellName(named, 0, 0)).toBe('上層 › 第 1 格');
+    expect(cellName(named, 1, 1)).toBe('第 2 層第 2 格');
+    expect(cellName(named, 2, 0)).toBe('抽屜');
+    expect(shelfLabel(named, 1)).toBe('第 2 層');
+    expect(shelfLabel(cabinet, 0)).toBe('第 1 層');
+    const look2 = { ...look, cabinet: (id: string | null) => (id === 'c1' ? named : undefined) };
+    expect(placementParts({ ...empty, cabinetId: 'c1', shelf: 0, slot: 1 }, look2)).toEqual(['浴室', '鏡櫃', '上層', '第 2 格']);
+    expect(hasStorage(cabinet)).toBe(true);
+    expect(hasStorage({ shelfCols: [] })).toBe(false);
   });
 
   it('搜尋不分大小寫、全半形', () => {

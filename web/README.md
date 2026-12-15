@@ -26,7 +26,7 @@ Windows PowerShell 如果出現「無法載入 npm.ps1」，把 `npm` 改成 `np
 |---|---|
 | `src/index.ts` | **UI 端唯一要 import 的地方**，匯出下面全部 |
 | `src/store.ts` | `HomeStore`：所有資料的讀寫、家庭、同步、搜尋 |
-| `src/types.ts` | 資料型別（物品、房間、櫃子、盒子、標籤、家庭、成員） |
+| `src/types.ts` | 資料型別（物品、房間、傢俱、盒子、標籤、家庭、成員） |
 | `src/logic.ts` | 純計算：物品狀態、位置文字、家庭代碼、日期 |
 | `src/photos.ts` | 照片壓縮、轉成 `<img>` 網址 |
 | `src/pwa.ts` | Service worker 註冊、離線狀態 |
@@ -94,13 +94,13 @@ https://uuymaion.github.io/HomeStock/
 | `…/members/{uid}` | 暱稱、加入時間 |
 | `…/tags/{id}` | 標籤：`kind` 為 `category`（大分類）、`tag`（小標籤）、`brand`（品牌） |
 | `…/rooms/{id}` | 房間：名稱、共用或私人、地板大小 |
-| `…/cabinets/{id}` | 櫃子：所在房間、`shelfCols`（每層格數，例如 `[3,2,2]`）、地圖位置 |
-| `…/boxes/{id}` | 盒子：在房間地上，或櫃子的某一層某一格 |
+| `…/cabinets/{id}` | 傢俱（櫃子、床、桌子……都在這裡）：所在房間、`kind`（外觀）、`name`、`shelfCols`（每層格數，例如 `[3,2,2]`；空陣列＝只當擺設，不能放東西）、`shelfNames`（每層名稱，`null`＝「第 N 層」）、地圖位置 |
+| `…/boxes/{id}` | 盒子：在房間地上，或傢俱的某一層某一格 |
 | `…/items/{id}` | 物品：見 `src/types.ts` 的 `Item` |
 | `…/items/{id}/photos/{id}` | 物品照片（壓縮過的 JPEG，最多 5 張） |
 
-**私人房間**：房間、櫃子、盒子、物品、照片都有 `shared` 和 `ownerUid`。`shared == false` 的資料只有 `ownerUid` 本人讀得到，由 `firestore.rules` 在伺服器端擋住，不是只在畫面上隱藏。
-櫃子、盒子、物品的 `shared` 和 `ownerUid` 會自動跟著所在房間，切換房間的共用或私人時，裡面所有東西會一起切換。
+**私人房間**：房間、傢俱、盒子、物品、照片都有 `shared` 和 `ownerUid`。`shared == false` 的資料只有 `ownerUid` 本人讀得到，由 `firestore.rules` 在伺服器端擋住，不是只在畫面上隱藏。
+傢俱、盒子、物品的 `shared` 和 `ownerUid` 會自動跟著所在房間，切換房間的共用或私人時，裡面所有東西會一起切換。
 
 **家庭代碼**：6 碼，只用不容易看錯的字（不含 0、O、1、I）。密碼不會存原文，只存 `SHA-256("homestock|代碼|密碼")`。
 
@@ -133,7 +133,7 @@ React 的話：`const state = useSyncExternalStore(store.subscribe, store.getSta
 
 ### 寫入
 
-寫入會**立刻**反映在 state 上，沒網路也可以，連線後自動同步。參數不合法時會直接丟出 `HomeError`（例如名稱空白、櫃子沒有那一格），`err.message` 是可以直接顯示的中文。
+寫入會**立刻**反映在 state 上，沒網路也可以，連線後自動同步。參數不合法時會直接丟出 `HomeError`（例如名稱空白、傢俱沒有那一格），`err.message` 是可以直接顯示的中文。
 
 | 類別 | 方法 |
 |---|---|
@@ -141,7 +141,7 @@ React 的話：`const state = useSyncExternalStore(store.subscribe, store.getSta
 | 家庭 | `leaveFamily()`、`removeMember(uid)`、`updateNickname()`、`renameFamily()`、`updateFamilySettings({ notifyTime, defaultExpiryNotifyDays })`、`isFamilyOwner`、`memberName(uid)` |
 | 標籤 | `addTag(name, kind)`（同名直接回傳既有的 ID）、`renameTag`、`deleteTag`、`tagsOfKind(kind)` |
 | 房間 | `addRoom({ name, shared })`、`updateRoom(id, { name, shared, gridW, gridH })`、`deleteRoom(id)`、`roomsByRecent()` |
-| 櫃子 | `addCabinet({ roomId, name, shelfCols })`、`updateCabinet(id, { name, shelfCols })`、`moveCabinet(id, roomId)`、`deleteCabinet(id)`、`updateCabinetLayout`、`canPlace`、`freeSpot` |
+| 傢俱 | `addFurniture(roomId, kind | { templateId }, { name? })`、`addCabinet({ roomId, name, shelfCols, shelfNames? })`、`updateCabinet(id, { name, kind, shelfCols, shelfNames })`（`shelfCols: []`＝不再放東西，裡面的東西移到房間地上）、`moveCabinet(id, roomId)`、`deleteCabinet(id)`、`updateCabinetLayout`、`canPlace`、`freeSpot` |
 | 盒子 | `addBox({ name, placement })`、`renameBox`、`moveBox(id, placement)`、`deleteBox(id)` |
 | 物品 | `addItem(input)`、`updateItem(id, patch)`、`deleteItem(id)`、`markUsed(id)`（已使用）、`changeQuantity(id, ±1)`、`setQuantity` |
 | 照片 | `addPhoto(itemId, file)`（自動壓縮）、`removePhoto`、`reorderPhotos(itemId, ids)`、`getPhotos(itemId)` |
@@ -150,7 +150,7 @@ React 的話：`const state = useSyncExternalStore(store.subscribe, store.getSta
 
 ```ts
 { roomId }                          // 直接放在房間地上（點空地板）
-{ cabinetId, shelf: 0, slot: 2 }    // 櫃子第 1 層第 3 格（從 0 開始編號）
+{ cabinetId, shelf: 0, slot: 2 }    // 傢俱第 1 層第 3 格（從 0 開始編號）
 { boxId }                           // 放在盒子裡
 {}                                  // 未指定位置
 ```
@@ -162,7 +162,7 @@ React 的話：`const state = useSyncExternalStore(store.subscribe, store.getSta
 | `searchItems({ text, categoryId, tagIds, brandId, roomId, attentionOnly, sort })` | 主頁：搜尋、篩選、排序（`newest`／`name`／`urgent`）；`categoryId: 'uncategorized'` 只看未分類 |
 | `statuses(item)` | 狀態標記陣列：`expired`、`expiringSoon`、`useDue`、`restock`；用 `statusText()` 轉成文字 |
 | `placementText(item)` | 「浴室 › 鏡櫃 › 第 2 層 › 盒子：棉花棒」 |
-| `cabinetsIn`、`looseBoxesIn`、`boxesAt`、`looseItemsIn`、`itemsAt`、`itemsInBox`、`itemCountInCabinet` | 選位置、地圖、櫃子內部畫面用 |
+| `cabinetsIn`（房間裡所有傢俱）、`storageIn`（可以放東西的）、`looseBoxesIn`、`boxesAt`、`looseItemsIn`、`itemsAt`、`itemsInBox`、`itemCountInCabinet` | 選位置、地圖、傢俱內部畫面用 |
 | `room(id)`、`cabinet(id)`、`box(id)`、`item(id)`、`tag(id)` | 依 ID 查 |
 
 ### 照片
@@ -189,14 +189,14 @@ const photos = await store.getPhotos(itemId);  // 詳情頁看全部
 |---|---|
 | `#/` | 首頁：搜尋、分類、篩選／排序、需要處理、全部物品 |
 | `#/item/new`、`#/item/{id}`、`#/item/{id}/edit` | 新增（同頁選位置、照片）、詳情、編輯 |
-| `#/map/{roomId}` | 地圖：檢視／編輯（移動、畫牆、畫門）、傢俱、櫃子 |
+| `#/map/{roomId}` | 地圖：檢視／編輯（移動、畫牆、畫門）、傢俱（俯視圖，可以放東西的右上角有件數） |
 | `#/locations`、`#/locations/room/{id}` | 位置清單、房間內容 |
-| `#/cabinet/{id}`、`#/box/{id}` | 櫃子內部、盒子 |
-| `#/furniture` | 自訂傢俱樣板 |
+| `#/cabinet/{id}`、`#/box/{id}` | 傢俱內部（層格，層名可自訂）、盒子 |
+| `#/furniture` | 自訂傢俱樣板（外觀、大小、收納設定） |
 | `#/shopping` | 待採購（手機滑動；有滑鼠時顯示按鈕） |
 | `#/settings`、`#/settings/tags`、`#/settings/family` | 設定、標籤管理、家庭管理 |
 
-地圖、傢俱、牆門、待採購的 API：`addFurniture(roomId, 'table'|'bed'|'chair'|{ templateId })`、`updateFurnitureLayout`、`deleteFurniture`、`addFurnitureTemplate`、`deleteFurnitureTemplate`、`addWall`、`addDoor`（門的畫法和牆一樣，畫在牆上會換掉那一段牆）、`edgeAt`、`deleteEdge`、`minRoomSize`、`addShopping({ name } | { itemId })`、`updateShopping`、`deleteShopping`、`restockSuggestions()`。
+地圖、傢俱、牆門、待採購的 API：`BUILTIN_FURNITURE`（內建種類、預設大小和層格）、`addFurnitureTemplate({ name, kind, w, h, shelfCols, shelfNames })`、`deleteFurnitureTemplate`、`addWall`、`addDoor`（門的畫法和牆一樣，畫在牆上會換掉那一段牆）、`edgeAt`、`deleteEdge`、`minRoomSize`、`addShopping({ name } | { itemId })`、`updateShopping`、`deleteShopping`、`restockSuggestions()`。
 
 ## 之後才做
 

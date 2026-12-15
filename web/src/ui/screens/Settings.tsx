@@ -54,7 +54,7 @@ export function Settings() {
           <LinkRow icon="tag" title="標籤管理" sub="大分類、小標籤、品牌的改名與刪除" to="/settings/tags" />
           <LinkRow icon="users" title="家庭管理" sub={`${state.family?.name ?? ''}・${state.members.length} 位成員・代碼 ${state.familyId}`} to="/settings/family" />
           <LinkRow icon="sofa" title="自訂傢俱" sub={`${state.furnitureTemplates.length} 種樣板`} to="/furniture" />
-          <LinkRow icon="list" title="位置清單" sub="房間、櫃子、盒子" to="/locations" />
+          <LinkRow icon="list" title="位置清單" sub="房間、傢俱、盒子" to="/locations" />
         </ul>
       </div>
 

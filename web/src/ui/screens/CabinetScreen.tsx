@@ -1,11 +1,12 @@
-// 櫃子內部：名稱固定在上方；逐層顯示格子（空格低對比）；點格子看裡面的盒子和物品。
+// 傢俱內部（可以放東西的傢俱）：名稱固定在上方；逐層顯示格子（空格低對比、層名可以自訂）；點格子看裡面的盒子和物品。
 
 import { useState } from 'preact/hooks';
-import { cellName } from '../../index';
+import { cellName, hasStorage } from '../../index';
 import { Empty, go, PageHead, PrivateLabel, store, useHome } from '../core';
 import { Icon } from '../icons';
 import { BoxLine, ItemLine } from '../ItemLine';
-import { BoxSheet, CabinetSheet } from '../sheets';
+import { FurnitureThumb } from '../furnitureArt';
+import { BoxSheet, FurnitureSheet } from '../sheets';
 import { SlotGrid } from '../SlotGrid';
 
 export function CabinetScreen({ cabinetId, query }: { cabinetId: string; query: URLSearchParams }) {
@@ -21,8 +22,8 @@ export function CabinetScreen({ cabinetId, query }: { cabinetId: string; query: 
   if (!cabinet)
     return (
       <div>
-        <PageHead title="櫃子" backTo="/map" />
-        <Empty icon="cabinet" text="找不到這個櫃子，可能已經被刪除。" />
+        <PageHead title="傢俱" backTo="/map" />
+        <Empty icon="cabinet" text="找不到這件傢俱，可能已經被刪除。" />
       </div>
     );
   const room = store.room(cabinet.roomId);
@@ -36,23 +37,33 @@ export function CabinetScreen({ cabinetId, query }: { cabinetId: string; query: 
     <div>
       <div class="sticky-head">
         <PageHead title={cabinet.name} backTo={room ? `/map/${room.id}` : '/map'}>
-          <button class="btn ghost icon-only" aria-label="編輯櫃子" onClick={() => setSheet('edit')}>
+          <button class="btn ghost icon-only" aria-label="編輯傢俱" onClick={() => setSheet('edit')}>
             <Icon name="edit" />
           </button>
         </PageHead>
         <div class="row small muted" style={{ marginTop: '-8px', marginBottom: '8px' }}>
+          <FurnitureThumb kind={cabinet.kind} w={cabinet.w} h={cabinet.h} size={20} />
           <span class="grow ellipsis">
-            {room?.name ?? '—'}・{cabinet.shelfCols.length} 層・共 {total} 個物品
+            {room?.name ?? '—'}・{hasStorage(cabinet) ? `${cabinet.shelfCols.length} 層・共 ${total} 個物品` : '只當擺設'}
           </span>
           {!cabinet.shared && <PrivateLabel />}
         </div>
       </div>
 
-      <SlotGrid cabinet={cabinet} selected={cur} onSlot={(shelf, slot) => setSel(cur?.shelf === shelf && cur.slot === slot ? null : { shelf, slot })} detail />
+      {!hasStorage(cabinet) ? (
+        <Empty icon="cabinet" text="這件傢俱沒有打開「可以放東西」。打開後就能像櫃子一樣分層分格放物品。">
+          <button class="btn primary" onClick={() => setSheet('edit')}>
+            <Icon name="edit" size="sm" />
+            編輯傢俱
+          </button>
+        </Empty>
+      ) : (
+        <SlotGrid cabinet={cabinet} selected={cur} onSlot={(shelf, slot) => setSel(cur?.shelf === shelf && cur.slot === slot ? null : { shelf, slot })} detail />
+      )}
 
-      {!cur ? (
+      {!hasStorage(cabinet) ? null : !cur ? (
         <p class="small muted" style={{ marginTop: '14px' }}>
-          點一格看裡面放了什麼。
+          點一格看裡面放了什麼。層名可以在右上角「編輯」改。
         </p>
       ) : (
         <section class="section" style={{ marginTop: '18px' }}>
@@ -85,7 +96,7 @@ export function CabinetScreen({ cabinetId, query }: { cabinetId: string; query: 
         </section>
       )}
 
-      {sheet === 'edit' && <CabinetSheet cabinet={cabinet} onClose={() => setSheet(null)} />}
+      {sheet === 'edit' && <FurnitureSheet cabinet={cabinet} onClose={() => setSheet(null)} />}
       {sheet === 'box' && cur && <BoxSheet placement={{ cabinetId: cabinet.id, shelf: cur.shelf, slot: cur.slot }} onClose={() => setSheet(null)} />}
     </div>
   );

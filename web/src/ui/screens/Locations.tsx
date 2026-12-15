@@ -4,7 +4,8 @@ import { useState } from 'preact/hooks';
 import { Empty, go, PageHead, PrivateLabel, store, useHome } from '../core';
 import { Icon } from '../icons';
 import { BoxLine, ItemLine } from '../ItemLine';
-import { BoxSheet, CabinetSheet, RoomSheet } from '../sheets';
+import { FurnitureThumb } from '../furnitureArt';
+import { AddFurnitureSheet, BoxSheet, FurnitureSheet, RoomSheet } from '../sheets';
 import { ViewToggle } from './MapScreen';
 
 export function Locations() {
@@ -18,7 +19,7 @@ export function Locations() {
         <ViewToggle current="list" />
       </div>
       {state.rooms.length === 0 ? (
-        <Empty icon="room" text="還沒有房間。新增房間後，就能在裡面放櫃子、盒子和物品。">
+        <Empty icon="room" text="還沒有房間。新增房間後，就能在裡面放傢俱、盒子和物品。">
           <button class="btn primary" onClick={() => setAdding(true)}>
             <Icon name="plus" size="sm" />
             新增房間
@@ -28,7 +29,7 @@ export function Locations() {
         <>
           <ul class="list">
             {state.rooms.map((r) => {
-              const cabs = store.cabinetsIn(r.id).length;
+              const cabs = store.storageIn(r.id).length;
               const items = state.items.filter((i) => i.roomId === r.id).length;
               return (
                 <li key={r.id} class="list-row" onClick={() => go(`/locations/room/${r.id}`)}>
@@ -38,7 +39,7 @@ export function Locations() {
                   <div class="grow">
                     <div class="title ellipsis">{r.name}</div>
                     <div class="sub">
-                      {cabs} 個櫃子・{items} 個物品{!r.shared && r.ownerUid !== uid ? `・${store.memberName(r.ownerUid)}的` : ''}
+                      {cabs} 件收納傢俱・{items} 個物品{!r.shared && r.ownerUid !== uid ? `・${store.memberName(r.ownerUid)}的` : ''}
                     </div>
                   </div>
                   {r.shared ? <span class="tag gray">共用</span> : <PrivateLabel />}
@@ -61,7 +62,8 @@ export function Locations() {
 export function RoomDetail({ roomId }: { roomId: string }) {
   useHome();
   const room = store.room(roomId);
-  const [sheet, setSheet] = useState<null | 'edit' | 'cabinet' | 'box'>(null);
+  const [sheet, setSheet] = useState<null | 'edit' | 'furniture' | 'box'>(null);
+  const [editId, setEditId] = useState<string | null>(null);
   if (!room)
     return (
       <div>
@@ -69,7 +71,9 @@ export function RoomDetail({ roomId }: { roomId: string }) {
         <Empty icon="room" text="找不到這個房間，可能已經被刪除。" />
       </div>
     );
-  const cabinets = store.cabinetsIn(room.id);
+  const cabinets = store.storageIn(room.id);
+  const decor = store.cabinetsIn(room.id).length - cabinets.length;
+  const editing = editId ? store.cabinet(editId) : undefined;
   const boxes = store.looseBoxesIn(room.id);
   const loose = store.looseItemsIn(room.id);
   return (
@@ -93,22 +97,22 @@ export function RoomDetail({ roomId }: { roomId: string }) {
 
       <section class="section">
         <div class="section-head">
-          <h2>櫃子</h2>
+          <h2>可以放東西的傢俱</h2>
           <span class="count">{cabinets.length}</span>
           <span class="grow" />
-          <button class="btn small ghost" onClick={() => setSheet('cabinet')}>
+          <button class="btn small ghost" onClick={() => setSheet('furniture')}>
             <Icon name="plus" size="sm" />
-            新增櫃子
+            新增傢俱
           </button>
         </div>
         {cabinets.length === 0 ? (
-          <div class="empty-line">還沒有櫃子。</div>
+          <div class="empty-line">還沒有可以放東西的傢俱。{decor > 0 && `（另外有 ${decor} 件擺設，在地圖上點它打開「可以放東西」就能放物品）`}</div>
         ) : (
           <ul class="list">
             {cabinets.map((c) => (
               <li key={c.id} class="list-row" onClick={() => go(`/cabinet/${c.id}`)}>
                 <span class="thumb">
-                  <Icon name="cabinet" size="sm" />
+                  <FurnitureThumb kind={c.kind} w={c.w} h={c.h} />
                 </span>
                 <div class="grow">
                   <div class="title ellipsis">{c.name}</div>
@@ -152,7 +156,8 @@ export function RoomDetail({ roomId }: { roomId: string }) {
       </section>
 
       {sheet === 'edit' && <RoomSheet room={room} onClose={() => setSheet(null)} />}
-      {sheet === 'cabinet' && <CabinetSheet roomId={room.id} onClose={() => setSheet(null)} />}
+      {sheet === 'furniture' && <AddFurnitureSheet roomId={room.id} onClose={() => setSheet(null)} onAdded={setEditId} />}
+      {editing && <FurnitureSheet cabinet={editing} onClose={() => setEditId(null)} />}
       {sheet === 'box' && <BoxSheet placement={{ roomId: room.id }} onClose={() => setSheet(null)} />}
     </div>
   );

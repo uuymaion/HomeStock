@@ -1,8 +1,9 @@
-// 共用的彈出視窗：房間、櫃子（層格）、盒子、地板大小、新增傢俱、移動。
+// 共用的彈出視窗：房間、傢俱（名稱、可以放東西、層格和層名）、盒子、地板大小、新增傢俱、移動。
 
-import { useState } from 'preact/hooks';
-import { BUILTIN_FURNITURE, type Box, type Cabinet, type Placement, type Room } from '../index';
-import { attempt, confirmDialog, go, NumInput, Sheet, store, useHome } from './core';
+import { useRef, useState } from 'preact/hooks';
+import { BUILTIN_FURNITURE, FURNITURE_KINDS, hasStorage, type Box, type Cabinet, type FurnitureKind, type Placement, type Room } from '../index';
+import { attempt, confirmDialog, go, NumInput, Sheet, store, Switch, useHome } from './core';
+import { FurnitureThumb } from './furnitureArt';
 import { Icon } from './icons';
 import { SlotGrid } from './SlotGrid';
 
@@ -28,7 +29,7 @@ export function RoomSheet(props: { room?: Room; onClose: () => void; onSaved?: (
   const remove = async () => {
     if (!r) return;
     const ok = await confirmDialog(`刪除「${r.name}」？`, {
-      message: '房間裡的櫃子、盒子、傢俱、牆和門會一起刪除；物品會保留，但變成「未指定位置」。',
+      message: '房間裡的傢俱、盒子、牆和門會一起刪除；物品會保留，但變成「未指定位置」。',
       ok: '刪除房間',
       danger: true,
     });
@@ -115,110 +116,170 @@ export function RoomSizeSheet(props: { room: Room; onClose: () => void }) {
   );
 }
 
-// ───────── 櫃子（每層格數可以不同） ─────────
+// ───────── 傢俱：可以放東西（每層格數可以不同、層可以取名字） ─────────
 
-export function ShelfEditor(props: { value: number[]; onChange: (v: number[]) => void }) {
-  const v = props.value;
-  const setAt = (i: number, n: number) => props.onChange(v.map((x, j) => (j === i ? Math.max(1, Math.min(20, n)) : x)));
+export interface StorageValue {
+  /** 每層幾格；空陣列＝不能放東西 */
+  cols: number[];
+  /** 每層名稱；null 或空白＝「第 N 層」 */
+  names: (string | null)[];
+}
+
+const DEFAULT_STORAGE: StorageValue = { cols: [2, 2, 2], names: [null, null, null] };
+
+/** 「可以放東西」開關＋層和格（含層名） */
+export function StorageEditor(props: { value: StorageValue; onChange: (v: StorageValue) => void }) {
+  const { cols, names } = props.value;
+  const on = cols.length > 0;
+  // 關掉再打開時，回到剛才的設定
+  const last = useRef<StorageValue>(on ? props.value : DEFAULT_STORAGE);
+  if (on) last.current = props.value;
+  const set = (c: number[], n: (string | null)[]) => props.onChange({ cols: c, names: n });
+  const setAt = (i: number, k: number) => set(cols.map((x, j) => (j === i ? Math.max(1, Math.min(20, k)) : x)), names);
+  const nameAt = (i: number, v: string) => set(cols, cols.map((_, j) => (j === i ? v : (names[j] ?? null))));
   return (
-    <div class="stack" style={{ gap: '6px' }}>
-      {v.map((n, i) => (
-        <div class="row" key={i}>
-          <span style={{ width: '64px' }} class="muted">
-            第 {i + 1} 層
-          </span>
-          <div class="stepper">
-            <button type="button" aria-label={`第 ${i + 1} 層減少一格`} onClick={() => setAt(i, n - 1)} disabled={n <= 1}>
-              <Icon name="minus" size="sm" />
-            </button>
-            <span class="val">{n}</span>
-            <button type="button" aria-label={`第 ${i + 1} 層增加一格`} onClick={() => setAt(i, n + 1)}>
-              <Icon name="plus" size="sm" />
-            </button>
+    <div class="stack" style={{ gap: '8px' }}>
+      <Switch checked={on} label="可以放東西" onChange={(v) => (v ? props.onChange(last.current) : set([], []))} />
+      {on && (
+        <div class="field">
+          <span class="field-label">層和格（層名可以自己取，空白就是「第 N 層」）</span>
+          <div class="stack" style={{ gap: '6px' }}>
+            {cols.map((n, i) => (
+              <div class="row shelf-row" key={i}>
+                <input
+                  class="input grow"
+                  value={names[i] ?? ''}
+                  placeholder={`第 ${i + 1} 層`}
+                  maxLength={20}
+                  aria-label={`第 ${i + 1} 層的名稱`}
+                  onInput={(e) => nameAt(i, (e.target as HTMLInputElement).value)}
+                />
+                <div class="stepper">
+                  <button type="button" aria-label={`第 ${i + 1} 層減少一格`} onClick={() => setAt(i, n - 1)} disabled={n <= 1}>
+                    <Icon name="minus" size="sm" />
+                  </button>
+                  <span class="val">{n}</span>
+                  <button type="button" aria-label={`第 ${i + 1} 層增加一格`} onClick={() => setAt(i, n + 1)}>
+                    <Icon name="plus" size="sm" />
+                  </button>
+                </div>
+                <span class="muted small">格</span>
+              </div>
+            ))}
+            <div class="row">
+              <button type="button" class="btn small" onClick={() => set([...cols, cols[cols.length - 1] ?? 1], [...names, null])} disabled={cols.length >= 20}>
+                <Icon name="plus" size="sm" />
+                加一層
+              </button>
+              <button type="button" class="btn small ghost" onClick={() => set(cols.slice(0, -1), names.slice(0, cols.length - 1))} disabled={cols.length <= 1}>
+                <Icon name="minus" size="sm" />
+                移除最後一層
+              </button>
+            </div>
           </div>
-          <span class="muted">格</span>
         </div>
-      ))}
-      <div class="row">
-        <button type="button" class="btn small" onClick={() => props.onChange([...v, v[v.length - 1] ?? 1])} disabled={v.length >= 20}>
-          <Icon name="plus" size="sm" />
-          加一層
-        </button>
-        <button type="button" class="btn small ghost" onClick={() => props.onChange(v.slice(0, -1))} disabled={v.length <= 1}>
-          <Icon name="minus" size="sm" />
-          移除最後一層
-        </button>
-      </div>
+      )}
     </div>
   );
 }
 
-export function CabinetSheet(props: { roomId?: string; cabinet?: Cabinet; onClose: () => void }) {
+/** 選外觀：每種傢俱的小圖 */
+export function KindPicker(props: { value: FurnitureKind; onChange: (k: FurnitureKind) => void }) {
+  return (
+    <div class="kind-grid" role="radiogroup" aria-label="外觀">
+      {FURNITURE_KINDS.map((k) => (
+        <button type="button" key={k} role="radio" aria-checked={props.value === k} class={props.value === k ? 'on' : ''} onClick={() => props.onChange(k)}>
+          <FurnitureThumb kind={k} w={BUILTIN_FURNITURE[k].w} h={BUILTIN_FURNITURE[k].h} size={30} />
+          <span>{BUILTIN_FURNITURE[k].name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 編輯一件傢俱：名稱、外觀、房間、可以放東西 */
+export function FurnitureSheet(props: { cabinet: Cabinet; onClose: () => void }) {
   const c = props.cabinet;
   const state = useHome();
-  const [name, setName] = useState(c?.name ?? '');
-  const [cols, setCols] = useState<number[]>(c?.shelfCols ?? [2, 2, 2]);
-  const [roomId, setRoomId] = useState(c?.roomId ?? props.roomId ?? state.rooms[0]?.id ?? '');
+  const [name, setName] = useState(c.name);
+  const [kind, setKind] = useState<FurnitureKind>(c.kind);
+  const [storage, setStorage] = useState<StorageValue>({ cols: c.shelfCols, names: c.shelfNames });
+  const [roomId, setRoomId] = useState(c.roomId);
   const [err, setErr] = useState('');
-  const shrinking = c && (cols.length < c.shelfCols.length || cols.some((n, i) => n < (c.shelfCols[i] ?? 0)));
+  const cols = storage.cols;
+  const inside = store.itemCountInCabinet(c.id) + state.boxes.filter((b) => b.cabinetId === c.id).length;
+  const turningOff = hasStorage(c) && cols.length === 0;
+  const shrinking = !turningOff && hasStorage(c) && (cols.length < c.shelfCols.length || cols.some((n, i) => n < (c.shelfCols[i] ?? 0)));
 
-  const save = (e: Event) => {
+  const save = async (e: Event) => {
     e.preventDefault();
-    if (!name.trim()) return setErr('請輸入櫃子名稱');
+    if (!name.trim()) return setErr('請輸入名稱');
+    if (turningOff && inside > 0) {
+      const ok = await confirmDialog(`「${c.name}」不再放東西？`, { message: `裡面的 ${inside} 樣東西會移到同一個房間的地上。`, ok: '確定' });
+      if (!ok) return;
+    }
     const ok = attempt(() => {
-      if (c) {
-        store.updateCabinet(c.id, { name, shelfCols: cols });
-        if (roomId !== c.roomId) store.moveCabinet(c.id, roomId);
-      } else store.addCabinet({ roomId, name, shelfCols: cols });
-    }, c ? '已儲存' : `已新增「${name.trim()}」`);
+      store.updateCabinet(c.id, { name, kind, shelfCols: cols, shelfNames: storage.names });
+      if (roomId !== c.roomId) store.moveCabinet(c.id, roomId);
+    }, '已儲存');
     if (ok) props.onClose();
   };
   const remove = async () => {
-    if (!c) return;
-    const ok = await confirmDialog(`刪除「${c.name}」？`, { message: '裡面的盒子和物品會留在同一個房間的地上。', ok: '刪除櫃子', danger: true });
-    if (ok && attempt(() => store.deleteCabinet(c.id), '已刪除櫃子')) {
+    if (inside > 0) {
+      const ok = await confirmDialog(`刪除「${c.name}」？`, { message: '裡面的盒子和物品會留在同一個房間的地上。', ok: '刪除', danger: true });
+      if (!ok) return;
+    }
+    if (attempt(() => store.deleteCabinet(c.id), `已移除「${c.name}」`)) {
       props.onClose();
-      go(`/locations/room/${c.roomId}`, true);
+      if (location.hash.startsWith('#/cabinet/')) go(`/map/${c.roomId}`, true);
     }
   };
 
   return (
-    <Sheet title={c ? '編輯櫃子' : '新增櫃子'} onClose={props.onClose}>
+    <Sheet title="編輯傢俱" onClose={props.onClose}>
       <form onSubmit={save} class="stack">
         <div class="field">
-          <label for="cab-name">櫃子名稱</label>
-          <input id="cab-name" class={`input ${err ? 'invalid' : ''}`} value={name} autoFocus={!c} placeholder="例如：鏡櫃" maxLength={50} onInput={(e) => (setName((e.target as HTMLInputElement).value), setErr(''))} />
+          <label for="cab-name">名稱</label>
+          <input id="cab-name" class={`input ${err ? 'invalid' : ''}`} value={name} placeholder={`例如：媽媽的${BUILTIN_FURNITURE[kind].name}`} maxLength={50} onInput={(e) => (setName((e.target as HTMLInputElement).value), setErr(''))} />
           {err && <span class="error">{err}</span>}
+          <span class="hint">
+            種類：{BUILTIN_FURNITURE[c.kind].name}（{c.w} × {c.h} 格）
+          </span>
         </div>
-        <div class="field">
-          <label for="cab-room">房間</label>
-          <select id="cab-room" class="input" value={roomId} onChange={(e) => setRoomId((e.target as HTMLSelectElement).value)}>
-            {state.rooms.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-                {r.shared ? '' : '（私人）'}
-              </option>
-            ))}
-          </select>
-          {c && roomId !== c.roomId && <span class="hint">搬到另一個房間時，裡面的盒子和物品會跟著走。</span>}
-        </div>
-        <div class="field">
-          <span class="field-label">層和格（每層格數可以不同）</span>
-          <ShelfEditor value={cols} onChange={setCols} />
-          {shrinking && <span class="hint" style={{ color: 'var(--orange)' }}>格子變少時，多出來那幾格的東西會移到最接近的格子。</span>}
-        </div>
+        <StorageEditor value={storage} onChange={setStorage} />
+        {turningOff && inside > 0 && <span class="hint" style={{ color: 'var(--orange)' }}>關掉後，裡面的 {inside} 樣東西會移到房間地上。</span>}
+        {shrinking && <span class="hint" style={{ color: 'var(--orange)' }}>格子變少時，多出來那幾格的東西會移到最接近的格子。</span>}
+        <details class="more">
+          <summary>外觀和房間</summary>
+          <div class="stack" style={{ marginTop: '10px' }}>
+            <div class="field">
+              <span class="field-label">外觀</span>
+              <KindPicker value={kind} onChange={setKind} />
+            </div>
+            <div class="field">
+              <label for="cab-room">房間</label>
+              <select id="cab-room" class="input" value={roomId} onChange={(e) => setRoomId((e.target as HTMLSelectElement).value)}>
+                {state.rooms.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                    {r.shared ? '' : '（私人）'}
+                  </option>
+                ))}
+              </select>
+              {roomId !== c.roomId && <span class="hint">搬到另一個房間時，裡面的盒子和物品會跟著走。</span>}
+            </div>
+          </div>
+        </details>
         <div class="sheet-actions">
-          {c && (
-            <button type="button" class="btn danger" style={{ marginRight: 'auto' }} onClick={remove}>
-              <Icon name="trash" size="sm" />
-              刪除
-            </button>
-          )}
+          <button type="button" class="btn danger" style={{ marginRight: 'auto' }} onClick={remove}>
+            <Icon name="trash" size="sm" />
+            刪除
+          </button>
           <button type="button" class="btn" onClick={props.onClose}>
             取消
           </button>
-          <button class="btn primary" type="submit" disabled={!roomId}>
-            {c ? '儲存' : '新增'}
+          <button class="btn primary" type="submit">
+            儲存
           </button>
         </div>
       </form>
@@ -271,7 +332,7 @@ export function BoxSheet(props: { box?: Box; placement?: Partial<Placement>; onC
   );
 }
 
-/** 移動盒子：選房間（放地上）或櫃子的某一格；裡面的物品跟著走 */
+/** 移動盒子：選房間（放地上）或傢俱的某一格；裡面的物品跟著走 */
 export function MoveBoxSheet(props: { box: Box; onClose: () => void }) {
   const state = useHome();
   const [roomId, setRoomId] = useState(props.box.roomId);
@@ -294,12 +355,12 @@ export function MoveBoxSheet(props: { box: Box; onClose: () => void }) {
           </div>
         </div>
         <div class="field">
-          <span class="field-label">櫃子</span>
+          <span class="field-label">放進哪件傢俱</span>
           <div class="chips wrap">
             <button class={`chip ${!cabId ? 'on' : ''}`} onClick={() => setCabId(null)}>
               直接放在地上
             </button>
-            {store.cabinetsIn(roomId).map((c) => (
+            {store.storageIn(roomId).map((c) => (
               <button key={c.id} class={`chip ${cabId === c.id ? 'on' : ''}`} onClick={() => setCabId(c.id)}>
                 {c.name}
               </button>
@@ -327,29 +388,34 @@ export function MoveBoxSheet(props: { box: Box; onClose: () => void }) {
 
 export function AddFurnitureSheet(props: { roomId: string; onClose: () => void; onAdded?: (id: string) => void }) {
   const state = useHome();
-  const add = (kind: 'table' | 'bed' | 'chair' | { templateId: string }) => {
+  const add = (kind: FurnitureKind | { templateId: string }) => {
     let id = '';
-    if (attempt(() => (id = store.addFurniture(props.roomId, kind)), '已放上地圖，拖曳可以移動')) {
+    if (attempt(() => (id = store.addFurniture(props.roomId, kind)), '已放上地圖，拖曳可以移動；點一下可以改名稱和收納')) {
       props.onAdded?.(id);
       props.onClose();
     }
   };
-  const builtinIcon = { table: 'table', bed: 'bed', chair: 'chair' } as const;
   return (
     <Sheet title="新增傢俱" onClose={props.onClose}>
       <div class="stack">
         <div class="field">
-          <span class="field-label">內建</span>
-          <div class="chips wrap">
-            {(Object.keys(BUILTIN_FURNITURE) as ('table' | 'bed' | 'chair')[]).map((k) => (
-              <button key={k} class="chip" onClick={() => add(k)}>
-                <Icon name={builtinIcon[k]} size="sm" />
-                {BUILTIN_FURNITURE[k].name}
-                <span class="small">
-                  {BUILTIN_FURNITURE[k].w}×{BUILTIN_FURNITURE[k].h}
-                </span>
-              </button>
-            ))}
+          <span class="field-label">內建（綠點＝可以放東西）</span>
+          <div class="kind-grid">
+            {FURNITURE_KINDS.map((k) => {
+              const b = BUILTIN_FURNITURE[k];
+              return (
+                <button type="button" key={k} onClick={() => add(k)}>
+                  <FurnitureThumb kind={k} w={b.w} h={b.h} size={30} />
+                  <span>
+                    {b.name}
+                    {b.shelfCols.length > 0 && <i class="dot" aria-label="可以放東西" />}
+                  </span>
+                  <span class="small muted">
+                    {b.w}×{b.h}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
         <div class="field">
@@ -357,12 +423,15 @@ export function AddFurnitureSheet(props: { roomId: string; onClose: () => void; 
           {state.furnitureTemplates.length === 0 ? (
             <span class="small muted">還沒有自訂傢俱。</span>
           ) : (
-            <div class="chips wrap">
+            <div class="kind-grid">
               {state.furnitureTemplates.map((t) => (
-                <button key={t.id} class="chip" onClick={() => add({ templateId: t.id })}>
-                  <Icon name={t.icon} size="sm" />
-                  {t.name}
-                  <span class="small">
+                <button type="button" key={t.id} onClick={() => add({ templateId: t.id })}>
+                  <FurnitureThumb kind={t.kind} w={t.w} h={t.h} size={30} />
+                  <span class="ellipsis" style={{ maxWidth: '100%' }}>
+                    {t.name}
+                    {t.shelfCols.length > 0 && <i class="dot" aria-label="可以放東西" />}
+                  </span>
+                  <span class="small muted">
                     {t.w}×{t.h}
                   </span>
                 </button>
@@ -370,6 +439,7 @@ export function AddFurnitureSheet(props: { roomId: string; onClose: () => void; 
             </div>
           )}
         </div>
+        <span class="small muted">放上地圖後點一下，可以改名稱（例如「媽媽的床」）、打開或關掉「可以放東西」。</span>
       </div>
       <div class="sheet-actions">
         <button class="btn" onClick={() => (props.onClose(), go('/furniture'))}>

@@ -2,11 +2,12 @@
 // 編輯工具：移動（拖曳、調大小、旋轉、刪除）、畫牆、畫門。目前模式用顏色條明確標示。
 
 import { useEffect, useState } from 'preact/hooks';
-import { footprint, type Cabinet, type Furniture, type Room } from '../../index';
+import { footprint, hasStorage, type Cabinet, type Room } from '../../index';
 import { attempt, confirmDialog, Empty, go, PrivateLabel, store, toast, useHome } from '../core';
 import { Icon } from '../icons';
-import { furnitureLabel, RoomMap, type MapTool, type PieceRef } from '../RoomMap';
-import { AddFurnitureSheet, CabinetSheet, RoomSheet, RoomSizeSheet } from '../sheets';
+import { FurnitureThumb } from '../furnitureArt';
+import { RoomMap, type MapTool, type PieceRef } from '../RoomMap';
+import { AddFurnitureSheet, FurnitureSheet, RoomSheet, RoomSizeSheet } from '../sheets';
 
 const LAST_ROOM_KEY = 'homestock.map.room';
 
@@ -26,7 +27,7 @@ export function ViewToggle({ current }: { current: 'map' | 'list' }) {
 }
 
 const TOOL_HINT: Record<MapTool, string> = {
-  move: '移動模式：拖曳櫃子或傢俱，會自動對齊格子；點一下可以調整大小、旋轉或刪除。',
+  move: '移動模式：拖曳傢俱，會自動對齊格子；點一下可以改名稱、收納、大小、旋轉或刪除。',
   wall: '畫牆模式：在格線交叉點之間拖曳，會自動拉直。點一下已經有的牆可以刪除。',
   door: '畫門模式：和畫牆一樣在交叉點之間拖曳（橘色）；畫在牆上會把那一段牆換成門。點一下已經有的門可以刪除。',
 };
@@ -39,7 +40,7 @@ export function MapScreen({ roomId }: { roomId: string | null }) {
   const [editing, setEditing] = useState(false);
   const [tool, setTool] = useState<MapTool>('move');
   const [selected, setSelected] = useState<PieceRef | null>(null);
-  const [sheet, setSheet] = useState<null | 'room' | 'editRoom' | 'cabinet' | 'furniture' | 'size' | { cabinet: Cabinet }>(null);
+  const [sheet, setSheet] = useState<null | 'room' | 'editRoom' | 'furniture' | 'size' | { cabinet: Cabinet }>(null);
 
   useEffect(() => {
     if (room) localStorage.setItem(LAST_ROOM_KEY, room.id);
@@ -63,7 +64,7 @@ export function MapScreen({ roomId }: { roomId: string | null }) {
     return (
       <div>
         {header}
-        <Empty icon="room" text="還沒有房間。先新增一個房間，再把櫃子和傢俱擺上去。">
+        <Empty icon="room" text="還沒有房間。先新增一個房間，再把傢俱擺上去。">
           <button class="btn primary" onClick={() => setSheet('room')}>
             <Icon name="plus" size="sm" />
             新增房間
@@ -73,11 +74,9 @@ export function MapScreen({ roomId }: { roomId: string | null }) {
       </div>
     );
 
-  const cabinets = store.cabinetsIn(room.id);
-  const furniture = store.furnitureIn(room.id);
-  const isEmpty = cabinets.length === 0 && furniture.length === 0 && store.edgesIn(room.id).length === 0;
-  const selCabinet = selected?.type === 'cabinet' ? store.cabinet(selected.id) : undefined;
-  const selFurniture = selected?.type === 'furniture' ? state.furniture.find((f) => f.id === selected.id) : undefined;
+  const pieces = store.cabinetsIn(room.id);
+  const isEmpty = pieces.length === 0 && store.edgesIn(room.id).length === 0;
+  const selPiece = selected ? store.cabinet(selected.id) : undefined;
 
   return (
     <div>
@@ -150,27 +149,21 @@ export function MapScreen({ roomId }: { roomId: string | null }) {
           />
           {isEmpty && (
             <p class="small muted" style={{ marginTop: '8px' }}>
-              地圖是空的。{editing ? '用下方按鈕新增櫃子或傢俱，或切到「畫牆」把牆畫出來。' : '按「編輯地圖」開始擺放櫃子和傢俱。'}
+              地圖是空的。{editing ? '用「新增傢俱」把櫃子、床、桌子擺上去，或切到「畫牆」把牆畫出來。' : '按「編輯地圖」開始擺放傢俱。'}
             </p>
           )}
         </div>
 
         <aside class="side-panel stack">
-          {editing && selCabinet ? (
-            <PieceEditor key={selCabinet.id} room={room} piece={selCabinet} type="cabinet" onDone={() => setSelected(null)} onEditCabinet={() => setSheet({ cabinet: selCabinet })} />
-          ) : editing && selFurniture ? (
-            <PieceEditor key={selFurniture.id} room={room} piece={selFurniture} type="furniture" onDone={() => setSelected(null)} />
+          {editing && selPiece ? (
+            <PieceEditor key={selPiece.id} room={room} piece={selPiece} onDone={() => setSelected(null)} onEdit={() => setSheet({ cabinet: selPiece })} />
           ) : editing ? (
             <>
               <div class="section-head" style={{ padding: 0 }}>
                 <h2>新增到 {room.name}</h2>
               </div>
-              <button class="btn block" onClick={() => setSheet('cabinet')}>
-                <Icon name="cabinet" size="sm" />
-                新增櫃子
-              </button>
-              <button class="btn block" onClick={() => setSheet('furniture')}>
-                <Icon name="sofa" size="sm" />
+              <button class="btn block primary" onClick={() => setSheet('furniture')}>
+                <Icon name="plus" size="sm" />
                 新增傢俱
               </button>
               <button class="btn block ghost" onClick={() => setSheet('size')}>
@@ -181,10 +174,10 @@ export function MapScreen({ roomId }: { roomId: string | null }) {
                 <Icon name="settings" size="sm" />
                 房間名稱與共用
               </button>
-              <p class="small muted">傢俱只是地圖上的擺設，不能放物品；物品要放在櫃子裡或房間地上。</p>
+              <p class="small muted">櫃子、層架和打開「可以放東西」的傢俱可以放物品，右上角的數字是裡面有幾個；其他的只是擺設。</p>
             </>
           ) : (
-            <RoomSummary room={room} cabinets={cabinets} />
+            <RoomSummary room={room} />
           )}
         </aside>
       </div>
@@ -192,14 +185,14 @@ export function MapScreen({ roomId }: { roomId: string | null }) {
       {sheet === 'room' && <RoomSheet onClose={() => setSheet(null)} onSaved={(id) => go(`/map/${id}`, true)} />}
       {sheet === 'editRoom' && <RoomSheet room={room} onClose={() => setSheet(null)} />}
       {sheet === 'size' && <RoomSizeSheet room={room} onClose={() => setSheet(null)} />}
-      {sheet === 'cabinet' && <CabinetSheet roomId={room.id} onClose={() => setSheet(null)} />}
-      {sheet === 'furniture' && <AddFurnitureSheet roomId={room.id} onClose={() => setSheet(null)} onAdded={(id) => (setTool('move'), setSelected({ type: 'furniture', id }))} />}
-      {sheet && typeof sheet === 'object' && <CabinetSheet cabinet={sheet.cabinet} onClose={() => setSheet(null)} />}
+      {sheet === 'furniture' && <AddFurnitureSheet roomId={room.id} onClose={() => setSheet(null)} onAdded={(id) => (setTool('move'), setSelected({ id }))} />}
+      {sheet && typeof sheet === 'object' && <FurnitureSheet cabinet={sheet.cabinet} onClose={() => setSheet(null)} />}
     </div>
   );
 }
 
-function RoomSummary({ room, cabinets }: { room: Room; cabinets: Cabinet[] }) {
+function RoomSummary({ room }: { room: Room }) {
+  const cabinets = store.storageIn(room.id);
   const loose = store.looseItemsIn(room.id);
   const boxes = store.looseBoxesIn(room.id);
   return (
@@ -211,12 +204,12 @@ function RoomSummary({ room, cabinets }: { room: Room; cabinets: Cabinet[] }) {
         {!room.shared && <PrivateLabel />}
       </div>
       {cabinets.length === 0 ? (
-        <span class="small muted">這個房間還沒有櫃子。</span>
+        <span class="small muted">這個房間還沒有可以放東西的傢俱。</span>
       ) : (
         <ul class="list">
           {cabinets.map((c) => (
             <li key={c.id} class="list-row compact" onClick={() => go(`/cabinet/${c.id}`)}>
-              <Icon name="cabinet" size="sm" />
+              <FurnitureThumb kind={c.kind} w={c.w} h={c.h} />
               <div class="grow ellipsis">{c.name}</div>
               <span class="small muted">{store.itemCountInCabinet(c.id)} 個</span>
               <Icon name="chevR" size="sm" class="chev" />
@@ -228,15 +221,16 @@ function RoomSummary({ room, cabinets }: { room: Room; cabinets: Cabinet[] }) {
         <Icon name="list" size="sm" />
         房間內容{loose.length + boxes.length ? `（地上 ${loose.length} 個${boxes.length ? `、${boxes.length} 盒` : ''}）` : ''}
       </button>
-      <p class="small muted">點地圖上的櫃子可以看裡面放了什麼。</p>
+      <p class="small muted">點地圖上有數字的傢俱可以看裡面放了什麼。</p>
     </>
   );
 }
 
-/** 選到的櫃子或傢俱：大小、旋轉、刪除 */
-function PieceEditor(props: { room: Room; piece: Cabinet | Furniture; type: 'cabinet' | 'furniture'; onDone: () => void; onEditCabinet?: () => void }) {
-  const { room, piece, type } = props;
-  const name = type === 'cabinet' ? (piece as Cabinet).name : furnitureLabel(piece as Furniture);
+/** 選到的傢俱：名稱與收納、大小、旋轉、刪除 */
+function PieceEditor(props: { room: Room; piece: Cabinet; onDone: () => void; onEdit: () => void }) {
+  const { room, piece } = props;
+  const name = piece.name;
+  const storage = hasStorage(piece);
   const apply = (next: { w: number; h: number; rotated: boolean }) => {
     const layout = { x: piece.x, y: piece.y, ...next };
     if (next.w < 1 || next.h < 1 || next.w > 50 || next.h > 50) return;
@@ -244,15 +238,15 @@ function PieceEditor(props: { room: Room; piece: Cabinet | Furniture; type: 'cab
       toast('這樣會超出地板或和其他東西重疊', { error: true });
       return;
     }
-    attempt(() => (type === 'cabinet' ? store.updateCabinetLayout(piece.id, layout) : store.updateFurnitureLayout(piece.id, layout)));
+    attempt(() => store.updateCabinetLayout(piece.id, layout));
   };
   const remove = async () => {
-    if (type === 'furniture') {
-      if (attempt(() => store.deleteFurniture(piece.id), `已移除「${name}」`)) props.onDone();
-      return;
+    const inside = store.itemCountInCabinet(piece.id) + store.getState().boxes.filter((b) => b.cabinetId === piece.id).length;
+    if (inside > 0) {
+      const ok = await confirmDialog(`刪除「${name}」？`, { message: '裡面的盒子和物品會留在同一個房間的地上。', ok: '刪除', danger: true });
+      if (!ok) return;
     }
-    const ok = await confirmDialog(`刪除櫃子「${name}」？`, { message: '裡面的盒子和物品會留在同一個房間的地上。', ok: '刪除櫃子', danger: true });
-    if (ok && attempt(() => store.deleteCabinet(piece.id), '已刪除櫃子')) props.onDone();
+    if (attempt(() => store.deleteCabinet(piece.id), `已移除「${name}」`)) props.onDone();
   };
   const fp = footprint(piece);
   const Dim = (p: { label: string; k: 'w' | 'h' }) => (
@@ -275,7 +269,7 @@ function PieceEditor(props: { room: Room; piece: Cabinet | Furniture; type: 'cab
   return (
     <>
       <div class="row">
-        <Icon name={type === 'cabinet' ? 'cabinet' : ((piece as Furniture).icon ?? (piece as Furniture).kind)} size="sm" />
+        <FurnitureThumb kind={piece.kind} w={piece.w} h={piece.h} size={28} />
         <h2 class="grow ellipsis" style={{ fontSize: '16px', margin: 0 }}>
           {name}
         </h2>
@@ -284,7 +278,7 @@ function PieceEditor(props: { room: Room; piece: Cabinet | Furniture; type: 'cab
         </button>
       </div>
       <span class="small muted">
-        位置 ({piece.x}, {piece.y})・佔地 {fp.w} × {fp.h} 格{piece.rotated ? '・已旋轉' : ''}
+        {storage ? `可以放東西・${piece.shelfCols.length} 層` : '擺設'}・位置 ({piece.x}, {piece.y})・佔地 {fp.w} × {fp.h} 格{piece.rotated ? '・已旋轉' : ''}
       </span>
       <Dim label="寬" k="w" />
       <Dim label="長" k="h" />
@@ -292,21 +286,19 @@ function PieceEditor(props: { room: Room; piece: Cabinet | Furniture; type: 'cab
         <Icon name="rotate" size="sm" />
         旋轉 90°
       </button>
-      {type === 'cabinet' && (
-        <>
-          <button class="btn block" onClick={props.onEditCabinet}>
-            <Icon name="edit" size="sm" />
-            名稱與層格
-          </button>
-          <button class="btn block ghost" onClick={() => go(`/cabinet/${piece.id}`)}>
-            <Icon name="box" size="sm" />
-            看裡面的東西
-          </button>
-        </>
+      <button class="btn block" onClick={props.onEdit}>
+        <Icon name="edit" size="sm" />
+        名稱與收納
+      </button>
+      {storage && (
+        <button class="btn block ghost" onClick={() => go(`/cabinet/${piece.id}`)}>
+          <Icon name="box" size="sm" />
+          看裡面的東西
+        </button>
       )}
       <button class="btn block danger" onClick={remove}>
         <Icon name="trash" size="sm" />
-        {type === 'cabinet' ? '刪除櫃子' : '從地圖移除'}
+        從地圖移除
       </button>
     </>
   );

@@ -1,10 +1,11 @@
 // 選位置：同一個畫面完成，不跳頁。
-// 房間列表（最近用過的在最上面）→ 點房間原地展開網格地圖（一次一個）→ 點櫃子展開層格 → 點格子；
+// 房間列表（最近用過的在最上面）→ 點房間原地展開網格地圖（一次一個）→ 點可以放東西的傢俱展開層格 → 點格子；
 // 格子裡有盒子時一起列出可選；直接放房間時點空地板。
 
 import { useState } from 'preact/hooks';
 import type { Cabinet, Placement } from '../index';
 import { PrivateLabel, store } from './core';
+import { FurnitureThumb } from './furnitureArt';
 import { Icon } from './icons';
 import { RoomMap } from './RoomMap';
 import { SlotGrid } from './SlotGrid';
@@ -70,7 +71,7 @@ export function LocationPicker(props: { value: Partial<Placement>; onChange: (p:
                 </button>
                 {isOpen && (
                   <div class="picker-body stack" style={{ gap: '10px' }}>
-                    <div class="small muted">點櫃子選格子；東西直接放在房間裡就點空地板。</div>
+                    <div class="small muted">點有數字的傢俱選格子；東西直接放在房間裡就點空地板。</div>
                     <RoomMap
                       room={room}
                       mode="pick"
@@ -91,7 +92,7 @@ export function LocationPicker(props: { value: Partial<Placement>; onChange: (p:
                     {cab && (
                       <div class="stack" style={{ gap: '8px' }}>
                         <div class="row">
-                          <Icon name="cabinet" size="sm" />
+                          <FurnitureThumb kind={cab.kind} w={cab.w} h={cab.h} />
                           <strong class="grow">{cab.name}</strong>
                           <span class="small muted">點格子選好</span>
                         </div>
