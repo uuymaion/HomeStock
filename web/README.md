@@ -66,7 +66,13 @@ VITE_USE_EMULATOR=true npm run dev      # 另一個終端機
 | `firebase` | 連 Firebase（要填好下面的設定） |
 | 不設定 | 有填 Firebase 設定（或開模擬器）就用 Firebase，否則用示範模式 |
 
-## 連接 Firebase（之後做）
+## 正式版網址
+
+https://uuymaion.github.io/HomeStock/
+
+合併到 `main` 時，`.github/workflows/deploy.yml` 會自動建置並部署到 GitHub Pages。正式版用的 Firebase 設定在 `.env.production`（專案 `homestock-c4642`）。
+
+## 連接 Firebase（已完成，換專案時參考）
 
 1. [Firebase 主控台](https://console.firebase.google.com) → 專案設定 → 你的應用程式 → 新增 **Web** 應用程式，複製 `firebaseConfig`
 2. 把 `.env.example` 複製成 `.env.local`，填入 `firebaseConfig` 的值，並把 `VITE_DATA_MODE` 改成 `firebase`
