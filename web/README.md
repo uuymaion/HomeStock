@@ -183,14 +183,14 @@ const photos = await store.getPhotos(itemId);  // 詳情頁看全部
 |---|---|
 | `#/` | 首頁：搜尋、分類、篩選／排序、需要處理、全部物品 |
 | `#/item/new`、`#/item/{id}`、`#/item/{id}/edit` | 新增（同頁選位置、照片）、詳情、編輯 |
-| `#/map/{roomId}` | 地圖：檢視／編輯（移動、畫牆、放門）、傢俱、櫃子 |
+| `#/map/{roomId}` | 地圖：檢視／編輯（移動、畫牆、畫門）、傢俱、櫃子 |
 | `#/locations`、`#/locations/room/{id}` | 位置清單、房間內容 |
 | `#/cabinet/{id}`、`#/box/{id}` | 櫃子內部、盒子 |
 | `#/furniture` | 自訂傢俱樣板 |
 | `#/shopping` | 待採購（手機滑動；有滑鼠時顯示按鈕） |
 | `#/settings`、`#/settings/tags`、`#/settings/family` | 設定、標籤管理、家庭管理 |
 
-地圖、傢俱、牆門、待採購的 API：`addFurniture(roomId, 'table'|'bed'|'chair'|{ templateId })`、`updateFurnitureLayout`、`deleteFurniture`、`addFurnitureTemplate`、`deleteFurnitureTemplate`、`addWall`、`toggleDoor`、`edgeAt`、`deleteEdge`、`minRoomSize`、`addShopping({ name } | { itemId })`、`updateShopping`、`deleteShopping`、`restockSuggestions()`。
+地圖、傢俱、牆門、待採購的 API：`addFurniture(roomId, 'table'|'bed'|'chair'|{ templateId })`、`updateFurnitureLayout`、`deleteFurniture`、`addFurnitureTemplate`、`deleteFurnitureTemplate`、`addWall`、`addDoor`（門的畫法和牆一樣，畫在牆上會換掉那一段牆）、`edgeAt`、`deleteEdge`、`minRoomSize`、`addShopping({ name } | { itemId })`、`updateShopping`、`deleteShopping`、`restockSuggestions()`。
 
 ## 之後才做
 

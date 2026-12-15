@@ -972,24 +972,39 @@ export class HomeStore {
     return this.state.edges.filter((e) => e.roomId === roomId);
   }
 
-  /** 畫一道牆：從格線交叉點 (x, y) 往右或往下 length 格 */
+  /** 畫一道牆：從格線交叉點 (x, y) 往右或往下 length 格。蓋到的門會被換成牆 */
   addWall(roomId: string, wall: { x: number; y: number; horizontal: boolean; length: number }): string {
-    const room = this.must(this.room(roomId), '房間');
-    this.checkEdge(room, wall);
-    return this.createDoc('edges', { roomId, kind: 'wall', ...wall, shared: room.shared, ownerUid: room.ownerUid, createdAt: serverTimestamp() });
+    return this.drawEdge(roomId, 'wall', wall);
   }
 
-  /** 那一段格線上已經有門就刪掉，沒有就放一扇（長 1 格） */
-  toggleDoor(roomId: string, at: { x: number; y: number; horizontal: boolean }): 'added' | 'removed' {
+  /** 畫一扇門：畫法和牆一樣（門就是另一種顏色的牆）。蓋到的那一段牆會被換成門 */
+  addDoor(roomId: string, door: { x: number; y: number; horizontal: boolean; length: number }): string {
+    return this.drawEdge(roomId, 'door', door);
+  }
+
+  /** 畫牆或門：同一條線上重疊的牆或門，重疊的部分先切掉（剩下的段落保留），再放上新的 */
+  private drawEdge(roomId: string, kind: 'wall' | 'door', seg: { x: number; y: number; horizontal: boolean; length: number }): string {
     const room = this.must(this.room(roomId), '房間');
-    const existing = this.edgeAt(roomId, 'door', at);
-    if (existing) {
-      this.deleteEdge(existing.id);
-      return 'removed';
+    this.checkEdge(room, seg);
+    const start = seg.horizontal ? seg.x : seg.y;
+    const end = start + seg.length;
+    const vis = { shared: room.shared, ownerUid: room.ownerUid };
+    for (const e of this.edgesIn(roomId)) {
+      if (e.horizontal !== seg.horizontal || (seg.horizontal ? e.y !== seg.y : e.x !== seg.x)) continue;
+      const es = seg.horizontal ? e.x : e.y;
+      const ee = es + e.length;
+      if (ee <= start || es >= end) continue; // 沒有重疊
+      this.deleteEdge(e.id);
+      for (const [a, b] of [
+        [es, start],
+        [end, ee],
+      ]) {
+        if (b - a < 1) continue;
+        const piece = seg.horizontal ? { x: a, y: e.y } : { x: e.x, y: a };
+        this.createDoc('edges', { roomId, kind: e.kind, ...piece, horizontal: e.horizontal, length: b - a, ...vis, createdAt: serverTimestamp() });
+      }
     }
-    this.checkEdge(room, { ...at, length: 1 });
-    this.createDoc('edges', { roomId, kind: 'door', ...at, length: 1, shared: room.shared, ownerUid: room.ownerUid, createdAt: serverTimestamp() });
-    return 'added';
+    return this.createDoc('edges', { roomId, kind, ...seg, ...vis, createdAt: serverTimestamp() });
   }
 
   /** 找出經過某一段格線（從 (x, y) 開始的一格）的牆或門 */
@@ -1006,6 +1021,8 @@ export class HomeStore {
     const batch = writeBatch(this.db);
     batch.delete(this.ref('edges', id));
     this.commit(batch);
+    // 剛畫好、雲端還沒回來就被切掉的段落，也要從畫面上拿掉
+    if (this.optimistic.get('edges')?.delete(id)) this.refresh('edges');
   }
 
   private checkEdge(room: Room, e: { x: number; y: number; horizontal: boolean; length: number }) {
