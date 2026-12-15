@@ -226,9 +226,22 @@ describe('HomeStore（模擬器）', () => {
     expect(dad.store.canPlace(roomId, { x: cab.x, y: cab.y, w: 1, h: 1 }, bed)).toBe(false);
     expect(() => dad.store.addFurniture(roomId, 'bed')).toThrow(/沒有空位/);
 
+    // 門就是另一種顏色的牆：畫在牆上時，那一段牆換成門
     dad.store.addWall(roomId, { x: 0, y: 0, horizontal: true, length: 4 });
-    expect(dad.store.toggleDoor(roomId, { x: 1, y: 3, horizontal: true })).toBe('added');
-    expect(dad.store.toggleDoor(roomId, { x: 1, y: 3, horizontal: true })).toBe('removed');
+    const door = dad.store.addDoor(roomId, { x: 1, y: 0, horizontal: true, length: 2 });
+    const line = (s: HomeState) =>
+      s.edges
+        .filter((e) => e.roomId === roomId)
+        .map((e) => `${e.kind}:${e.x}+${e.length}`)
+        .sort()
+        .join(' ');
+    await waitFor(dad.store, (s) => line(s) === 'door:1+2 wall:0+1 wall:3+1');
+    await waitFor(mom.store, (s) => line(s) === 'door:1+2 wall:0+1 wall:3+1');
+    expect(dad.store.edgeAt(roomId, 'door', { x: 2, y: 0, horizontal: true })?.id).toBe(door);
+    // 牆畫回門上，門被換回牆
+    dad.store.addWall(roomId, { x: 2, y: 0, horizontal: true, length: 2 });
+    await waitFor(dad.store, (s) => line(s) === 'door:1+1 wall:0+1 wall:2+2');
+    expect(() => dad.store.addDoor(roomId, { x: 3, y: 0, horizontal: true, length: 2 })).toThrow(/超出地板/);
     expect(dad.store.minRoomSize(roomId).w).toBe(4);
 
     const tpl = dad.store.addFurnitureTemplate({ name: '冰箱', icon: 'fridge', w: 1, h: 1 });

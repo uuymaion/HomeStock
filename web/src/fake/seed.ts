@@ -97,7 +97,8 @@ export async function seedDemoFamily(db: FakeDb): Promise<void> {
   edge('w3', 'bath', 'wall', 6, 0, false, 3);
   edge('w4', 'bath', 'wall', 4, 3, true, 2);
   edge('w5', 'bath', 'wall', 4, 3, false, 2);
-  edge('w6', 'bath', 'wall', 0, 5, true, 4);
+  edge('w6', 'bath', 'wall', 0, 5, true, 1);
+  edge('w7', 'bath', 'wall', 2, 5, true, 2);
   edge('d1', 'bath', 'door', 1, 5, true, 1);
   edge('d2', 'kitchen', 'door', 0, 4, false, 1);
   edge('d3', 'living', 'door', 9, 8, true, 1);

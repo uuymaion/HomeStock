@@ -1,5 +1,5 @@
 // 地圖頁：上方切換「地圖／位置清單」；房間分頁；檢視／編輯。
-// 編輯工具：移動（拖曳、調大小、旋轉、刪除）、畫牆、放門。目前模式用顏色條明確標示。
+// 編輯工具：移動（拖曳、調大小、旋轉、刪除）、畫牆、畫門。目前模式用顏色條明確標示。
 
 import { useEffect, useState } from 'preact/hooks';
 import { footprint, type Cabinet, type Furniture, type Room } from '../../index';
@@ -28,7 +28,7 @@ export function ViewToggle({ current }: { current: 'map' | 'list' }) {
 const TOOL_HINT: Record<MapTool, string> = {
   move: '移動模式：拖曳櫃子或傢俱，會自動對齊格子；點一下可以調整大小、旋轉或刪除。',
   wall: '畫牆模式：在格線交叉點之間拖曳，會自動拉直。點一下已經有的牆可以刪除。',
-  door: '放門模式：點一段格線放一扇門，再點一次同一扇門就刪除。',
+  door: '畫門模式：和畫牆一樣在交叉點之間拖曳（橘色）；畫在牆上會把那一段牆換成門。點一下已經有的門可以刪除。',
 };
 
 export function MapScreen({ roomId }: { roomId: string | null }) {
@@ -104,7 +104,7 @@ export function MapScreen({ roomId }: { roomId: string | null }) {
                 [
                   ['move', 'move', '移動'],
                   ['wall', 'wall', '畫牆'],
-                  ['door', 'door', '放門'],
+                  ['door', 'door', '畫門'],
                 ] as const
               ).map(([t, icon, label]) => (
                 <button key={t} role="radio" aria-checked={tool === t} class={tool === t ? 'on' : ''} onClick={() => (setTool(t), setSelected(null))}>
@@ -134,7 +134,7 @@ export function MapScreen({ roomId }: { roomId: string | null }) {
 
       {editing && (
         <div class="mode-hint" role="status" style={tool !== 'move' ? { borderColor: 'var(--brand)', background: 'var(--brand-bg)' } : undefined}>
-          <b>{tool === 'move' ? '移動' : tool === 'wall' ? '畫牆中' : '放門中'}</b>　{TOOL_HINT[tool]}
+          <b>{tool === 'move' ? '移動' : tool === 'wall' ? '畫牆中' : '畫門中'}</b>　{TOOL_HINT[tool]}
         </div>
       )}
 

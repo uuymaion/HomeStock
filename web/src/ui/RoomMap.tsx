@@ -4,12 +4,12 @@
 // - view：點櫃子 → onCabinet
 // - pick：選位置用；點櫃子 → onCabinet，點空地板 → onFloor
 // - edit：依工具 —— move：拖曳櫃子和傢俱（對齊格子、不能重疊），點一下選取；
-//         wall：從格線交叉點拖到另一點畫牆（自動拉直），點一下已有的牆刪除；
-//         door：點格線放門，點已有的門刪除
+//         wall／door：從格線交叉點拖到另一點畫（自動拉直），點一下已有的刪除。
+//         門就是另一種顏色（橘色）的牆；畫在牆上時，那一段牆會換成門
 
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { BUILTIN_FURNITURE, footprint, type Cabinet, type Furniture, type Rect, type Room } from '../index';
-import { attempt, store, toast } from './core';
+import { attempt, store } from './core';
 import { Icon } from './icons';
 
 export type MapTool = 'move' | 'wall' | 'door';
@@ -46,6 +46,9 @@ interface WallDraft {
   horizontal: boolean;
   length: number;
 }
+
+const WALL_COLOR = '#e3dccf';
+const DOOR_COLOR = '#d9a052';
 
 const FURNITURE_ICON: Record<string, string> = { table: 'table', bed: 'bed', chair: 'chair' };
 
@@ -147,14 +150,14 @@ export function RoomMap(props: Props) {
   };
 
   const onBoardDown = (e: PointerEvent) => {
-    if (tool !== 'wall') return;
+    if (tool !== 'wall' && tool !== 'door') return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const p = local(e);
     const s = nearestPoint(p.x, p.y);
     wallStart.current = { ...s, px: e.clientX, py: e.clientY };
   };
   const onBoardMove = (e: PointerEvent) => {
-    if (tool !== 'wall' || !wallStart.current) return;
+    if ((tool !== 'wall' && tool !== 'door') || !wallStart.current) return;
     const s = wallStart.current;
     const p = local(e);
     const dx = p.x - s.x;
@@ -168,32 +171,25 @@ export function RoomMap(props: Props) {
     }
   };
   const onBoardUp = (e: PointerEvent) => {
-    if (tool !== 'wall' || !wallStart.current) return;
+    if ((tool !== 'wall' && tool !== 'door') || !wallStart.current) return;
     const s = wallStart.current;
     wallStart.current = null;
     const tapped = Math.hypot(e.clientX - s.px, e.clientY - s.py) < 6;
     if (draft && !tapped) {
-      attempt(() => store.addWall(room.id, draft));
+      attempt(() => (tool === 'door' ? store.addDoor(room.id, draft) : store.addWall(room.id, draft)));
     } else if (tapped) {
       const p = local(e);
       const seg = nearestSegment(p.x, p.y);
-      const wall = store.edgeAt(room.id, 'wall', seg);
-      if (wall) attempt(() => store.deleteEdge(wall.id), '已刪除這道牆');
+      const edge = store.edgeAt(room.id, tool, seg);
+      if (edge) attempt(() => store.deleteEdge(edge.id), tool === 'door' ? '已刪除這扇門' : '已刪除這道牆');
     }
     setDraft(null);
   };
 
-  // ── 點擊：放門、點地板 ──
+  // ── 點擊：點地板 ──
   const onBoardClick = (e: MouseEvent) => {
     const p = local(e);
-    if (tool === 'door') {
-      const seg = nearestSegment(p.x, p.y);
-      attempt(() => {
-        const r = store.toggleDoor(room.id, seg);
-        if (r === 'removed') toast('已刪除這扇門');
-      });
-      return;
-    }
+    if (tool === 'wall' || tool === 'door') return;
     if (tool === 'move') {
       props.onSelect?.(null);
       return;
@@ -300,42 +296,26 @@ export function RoomMap(props: Props) {
         })}
 
         <svg class="map-edges" width={W} height={H}>
-          {edges
-            .filter((e) => e.kind === 'wall')
-            .map((e) => (
-              <line
-                key={e.id}
-                x1={e.x * cell}
-                y1={e.y * cell}
-                x2={(e.horizontal ? e.x + e.length : e.x) * cell}
-                y2={(e.horizontal ? e.y : e.y + e.length) * cell}
-                stroke="#e3dccf"
-                stroke-width={Math.max(5, cell / 7)}
-                stroke-linecap="square"
-              />
-            ))}
-          {edges
-            .filter((e) => e.kind === 'door')
-            .map((e) => {
-              const x1 = e.x * cell + (e.horizontal ? 4 : 0);
-              const y1 = e.y * cell + (e.horizontal ? 0 : 4);
-              const x2 = (e.horizontal ? e.x + e.length : e.x) * cell - (e.horizontal ? 4 : 0);
-              const y2 = (e.horizontal ? e.y : e.y + e.length) * cell - (e.horizontal ? 0 : 4);
-              return (
-                <g key={e.id}>
-                  <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#5a4330" stroke-width={Math.max(8, cell / 5)} />
-                  <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#d9a052" stroke-width={3} stroke-linecap="round" />
-                </g>
-              );
-            })}
+          {[...edges.filter((e) => e.kind === 'wall'), ...edges.filter((e) => e.kind === 'door')].map((e) => (
+            <line
+              key={e.id}
+              x1={e.x * cell}
+              y1={e.y * cell}
+              x2={(e.horizontal ? e.x + e.length : e.x) * cell}
+              y2={(e.horizontal ? e.y : e.y + e.length) * cell}
+              stroke={e.kind === 'door' ? DOOR_COLOR : WALL_COLOR}
+              stroke-width={Math.max(5, cell / 7)}
+              stroke-linecap={e.kind === 'door' ? 'butt' : 'square'}
+            />
+          ))}
           {draft && (
             <line
               x1={draft.x * cell}
               y1={draft.y * cell}
               x2={(draft.horizontal ? draft.x + draft.length : draft.x) * cell}
               y2={(draft.horizontal ? draft.y : draft.y + draft.length) * cell}
-              stroke="#91b99a"
-              stroke-width={6}
+              stroke={tool === 'door' ? DOOR_COLOR : '#91b99a'}
+              stroke-width={Math.max(5, cell / 7)}
               stroke-linecap="square"
               opacity={0.8}
             />
