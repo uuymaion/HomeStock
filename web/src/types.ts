@@ -93,8 +93,13 @@ export interface Cabinet extends WithId, Visibility, Stamped {
   y: number;
   w: number;
   h: number;
+  /** 朝向：順時針轉了幾度（0、90、180、270）。w、h 是轉之前的寬和長 */
+  rotation: Rotation;
+  /** 轉了 90° 或 270°（佔地寬長對調）；由 rotation 決定，舊資料只有這個欄位 */
   rotated: boolean;
 }
+
+export type Rotation = 0 | 90 | 180 | 270;
 
 /** 傢俱就是 Cabinet（資料存在 cabinets 集合，物品用 cabinetId 指向它） */
 export type Furniture = Cabinet;

@@ -141,7 +141,7 @@ React 的話：`const state = useSyncExternalStore(store.subscribe, store.getSta
 | 家庭 | `leaveFamily()`、`removeMember(uid)`、`updateNickname()`、`renameFamily()`、`updateFamilySettings({ notifyTime, defaultExpiryNotifyDays })`、`isFamilyOwner`、`memberName(uid)` |
 | 標籤 | `addTag(name, kind)`（同名直接回傳既有的 ID）、`renameTag`、`deleteTag`、`tagsOfKind(kind)` |
 | 房間 | `addRoom({ name, shared })`、`updateRoom(id, { name, shared, gridW, gridH })`、`deleteRoom(id)`、`roomsByRecent()` |
-| 傢俱 | `addFurniture(roomId, kind | { templateId }, { name? })`、`addCabinet({ roomId, name, shelfCols, shelfNames? })`、`updateCabinet(id, { name, kind, shelfCols, shelfNames })`（`shelfCols: []`＝不再放東西，裡面的東西移到房間地上）、`moveCabinet(id, roomId)`、`deleteCabinet(id)`、`updateCabinetLayout`、`canPlace`、`freeSpot` |
+| 傢俱 | `addFurniture(roomId, kind | { templateId }, { name? })`、`rotateCabinet(id, 1 | -1)`（順／逆時針 90°）、`nudgeCabinet(id, dx, dy)`（移一格）、`addCabinet({ roomId, name, shelfCols, shelfNames? })`、`updateCabinet(id, { name, kind, shelfCols, shelfNames })`（`shelfCols: []`＝不再放東西，裡面的東西移到房間地上）、`moveCabinet(id, roomId)`、`deleteCabinet(id)`、`updateCabinetLayout`、`canPlace`、`freeSpot` |
 | 盒子 | `addBox({ name, placement })`、`renameBox`、`moveBox(id, placement)`、`deleteBox(id)` |
 | 物品 | `addItem(input)`、`updateItem(id, patch)`、`deleteItem(id)`、`markUsed(id)`（已使用）、`changeQuantity(id, ±1)`、`setQuantity` |
 | 照片 | `addPhoto(itemId, file)`（自動壓縮）、`removePhoto`、`reorderPhotos(itemId, ids)`、`getPhotos(itemId)` |

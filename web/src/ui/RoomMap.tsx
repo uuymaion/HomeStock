@@ -87,7 +87,7 @@ export function RoomMap(props: Props) {
     return () => clearTimeout(t);
   }, [pending]);
 
-  const rectOf = (p: { id: string; x: number; y: number; w: number; h: number; rotated: boolean }) =>
+  const rectOf = (p: Cabinet) =>
     drag?.id === p.id ? drag.rect : (pending[p.id] ?? footprint(p));
 
   const local = (e: PointerEvent | MouseEvent) => {
@@ -122,7 +122,7 @@ export function RoomMap(props: Props) {
     if (!d.valid || (d.rect.x === d.orig.x && d.rect.y === d.orig.y)) return;
     const src = store.cabinet(d.id);
     if (!src) return;
-    const layout = { x: d.rect.x, y: d.rect.y, w: src.w, h: src.h, rotated: src.rotated };
+    const layout = { x: d.rect.x, y: d.rect.y, w: src.w, h: src.h, rotation: src.rotation };
     const ok = attempt(() => store.updateCabinetLayout(d.id, layout));
     if (ok) setPending({ ...pending, [d.id]: d.rect });
     props.onSelect?.({ id: d.id });
@@ -275,7 +275,7 @@ export function RoomMap(props: Props) {
                 if (tappable) props.onCabinet?.(c);
               }}
             >
-              <FurnitureArt kind={c.kind} w={c.w} h={c.h} rotated={c.rotated} />
+              <FurnitureArt kind={c.kind} w={c.w} h={c.h} rotation={c.rotation} />
               {storage && (
                 <span class={`count ${count ? '' : 'zero'}`} aria-label={`${count} 個物品`}>
                   {count}

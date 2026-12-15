@@ -5,7 +5,7 @@ import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth } from 'firebase/auth';
 import { Bytes, connectFirestoreEmulator, doc, getDoc, initializeFirestore, memoryLocalCache, setDoc } from 'firebase/firestore';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { HomeStore, type HomeState } from '../src/store';
+import { footprint, HomeStore, toRotation, type HomeState } from '../src/store';
 
 const apps: FirebaseApp[] = [];
 
@@ -226,6 +226,26 @@ describe('HomeStore（模擬器）', () => {
     expect(dad.store.canPlace(roomId, { x: f.x, y: f.y, w: f.w, h: f.h }, bed)).toBe(true);
     expect(dad.store.canPlace(roomId, { x: cab.x, y: cab.y, w: 1, h: 1 }, bed)).toBe(false);
     expect(() => dad.store.addFurniture(roomId, 'bed')).toThrow(/沒有空位/);
+
+    // 旋轉：一次 90°，四個方向；轉不過去（超出地板）會被擋
+    expect(f.rotation).toBe(0);
+    expect(() => dad.store.rotateCabinet(bed, 1)).toThrow(/轉不過去/); // 床 2×3 轉成 3×2 會超出 4×3 的地板右邊
+    dad.store.rotateCabinet(cabId, 1); // 電視櫃 2×1 → 1×2
+    await waitFor(dad.store, (s) => s.cabinets.some((c) => c.id === cabId && c.rotation === 90 && c.rotated));
+    expect(footprint(dad.store.cabinet(cabId)!)).toMatchObject({ w: 1, h: 2 });
+    dad.store.rotateCabinet(cabId, 1);
+    await waitFor(dad.store, (s) => s.cabinets.some((c) => c.id === cabId && c.rotation === 180 && !c.rotated));
+    dad.store.rotateCabinet(cabId, -1);
+    dad.store.rotateCabinet(cabId, -1);
+    await waitFor(dad.store, (s) => s.cabinets.some((c) => c.id === cabId && c.rotation === 0));
+    expect([toRotation(-90), toRotation(360), toRotation(450)]).toEqual([270, 0, 90]);
+    // 移一格：撞到床或超出地板會被擋
+    expect(() => dad.store.nudgeCabinet(cabId, -1, 0)).toThrow(/移不過去/);
+    expect(() => dad.store.nudgeCabinet(cabId, 1, 0)).toThrow(/移不過去/);
+    dad.store.nudgeCabinet(cabId, 0, 1);
+    await waitFor(dad.store, (s) => s.cabinets.some((c) => c.id === cabId && c.y === 1));
+    dad.store.nudgeCabinet(cabId, 0, -1);
+    await waitFor(dad.store, (s) => s.cabinets.some((c) => c.id === cabId && c.y === 0));
 
     // 門就是另一種顏色的牆：畫在牆上時，那一段牆換成門
     dad.store.addWall(roomId, { x: 0, y: 0, horizontal: true, length: 4 });

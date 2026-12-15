@@ -84,7 +84,7 @@ export async function seedDemoFamily(db: FakeDb): Promise<void> {
     w: number,
     h: number,
     extra: Data = {},
-  ) => put(`cabinets/${id}`, { roomId, kind, name, shelfCols, shelfNames: shelfCols.map(() => null), x, y, w, h, rotated: false, ...shared, ...stamp(-50), ...extra });
+  ) => put(`cabinets/${id}`, { roomId, kind, name, shelfCols, shelfNames: shelfCols.map(() => null), x, y, w, h, rotation: 0, rotated: false, ...shared, ...stamp(-50), ...extra });
   fur('mirror', 'bath', 'cabinet', '鏡櫃', [3, 2, 2], 0, 0, 2, 1);
   fur('sink', 'bath', 'cabinet', '洗手台下', [2], 3, 0, 2, 1);
   fur('f-washer', 'bath', 'washer', '洗衣機', [], 5, 3, 1, 1);

@@ -66,6 +66,7 @@ import type {
   Member,
   Placement,
   Room,
+  Rotation,
   Tag,
   TagKind,
 } from './types';
@@ -208,6 +209,8 @@ export class HomeStore {
   private parts = new Map<string, Map<string, DocumentData>>();
   /** 剛新增、雲端快照還沒回來的文件；先放進 state，讓 UI 和後續操作馬上看得到 */
   private optimistic = new Map<OverlayKey, Map<string, DocumentData>>();
+  /** 剛改過、雲端還沒回來的傢俱位置（連按鍵盤移動或旋轉時才不會用到舊位置） */
+  private layoutPatch = new Map<string, { layout: DocumentData; at: number }>();
   private pending = new Map<string, boolean>();
   private loadedKeys = new Set<string>();
   private emitScheduled = false;
@@ -466,6 +469,7 @@ export class HomeStore {
     this.unsubs = [];
     this.parts.clear();
     this.optimistic.clear();
+    this.layoutPatch.clear();
     this.pending.clear();
     this.loadedKeys.clear();
     this.setState({
@@ -555,6 +559,7 @@ export class HomeStore {
     }
     let list = [...base.values()].sort(byTime(timeField));
     if (key === 'cabinets' || key === 'furnitureTemplates') list = list.map(normalizeFurniture);
+    if (key === 'cabinets' && this.layoutPatch.size) list = list.map((d) => this.withLayoutPatch(d));
     this.setState({ [key]: list } as Partial<HomeState>);
   }
 
@@ -802,6 +807,7 @@ export class HomeStore {
       roomId: room.id,
       ...fields,
       ...spot,
+      rotation: 0,
       rotated: false,
       shared: room.shared,
       ownerUid: room.ownerUid,
@@ -825,6 +831,7 @@ export class HomeStore {
       y: spot.y,
       w: 2,
       h: 1,
+      rotation: 0,
       rotated: false,
       shared: room.shared,
       ownerUid: room.ownerUid,
@@ -871,14 +878,51 @@ export class HomeStore {
     this.commitMany(ops, '儲存傢俱失敗');
   }
 
-  /** 地圖上的位置和大小。不檢查重疊，先用 canPlace() 判斷 */
-  updateCabinetLayout(id: string, layout: { x: number; y: number; w: number; h: number; rotated: boolean }) {
+  /** 地圖上的位置、大小和朝向。不檢查重疊，先用 canPlace() 判斷 */
+  updateCabinetLayout(id: string, layout: { x: number; y: number; w: number; h: number; rotation: Rotation }) {
     this.must(this.cabinet(id), '傢俱');
     checkLayout(layout);
-    const { x, y, w, h, rotated } = layout;
+    const { x, y, w, h } = layout;
+    const rotation = toRotation(layout.rotation);
+    const fields = { x, y, w, h, rotation, rotated: rotation % 180 !== 0 };
     const batch = writeBatch(this.db);
-    batch.update(this.ref('cabinets', id), stamp({ x, y, w, h, rotated: !!rotated }));
-    this.commit(batch);
+    batch.update(this.ref('cabinets', id), stamp(fields));
+    this.layoutPatch.set(id, { layout: fields, at: Date.now() });
+    this.refresh('cabinets');
+    batch.commit().catch((err) => {
+      this.layoutPatch.delete(id);
+      this.refresh('cabinets');
+      this.reportError(err);
+    });
+  }
+
+  /** 套用還沒同步回來的位置；雲端已經一樣（或超過 5 秒）就不再套用 */
+  private withLayoutPatch(d: DocumentData): DocumentData {
+    const p = this.layoutPatch.get(d.id);
+    if (!p) return d;
+    const same = Object.entries(p.layout).every(([k, v]) => d[k] === v);
+    if (same || Date.now() - p.at > 5000) {
+      this.layoutPatch.delete(d.id);
+      return d;
+    }
+    return { ...d, ...p.layout };
+  }
+
+  /** 旋轉 90°：dir 1＝順時針、-1＝逆時針。左上角不動；會超出地板或重疊時丟出錯誤 */
+  rotateCabinet(id: string, dir: 1 | -1) {
+    const c = this.must(this.cabinet(id), '傢俱');
+    const rotation = toRotation(c.rotation + dir * 90);
+    const next = { x: c.x, y: c.y, w: c.w, h: c.h, rotation };
+    if (!this.canPlace(c.roomId, footprint(next), id)) throw new HomeError('invalid', '轉不過去：會超出地板或和其他東西重疊');
+    this.updateCabinetLayout(id, next);
+  }
+
+  /** 移動一格（dx、dy 是格數）；會超出地板或重疊時丟出錯誤 */
+  nudgeCabinet(id: string, dx: number, dy: number) {
+    const c = this.must(this.cabinet(id), '傢俱');
+    const next = { x: c.x + dx, y: c.y + dy, w: c.w, h: c.h, rotation: c.rotation };
+    if (!this.canPlace(c.roomId, footprint(next), id)) throw new HomeError('invalid', '移不過去：會超出地板或和其他東西重疊');
+    this.updateCabinetLayout(id, next);
   }
 
   /** 把傢俱搬到另一個房間，裡面的盒子和物品跟著走 */
@@ -1552,7 +1596,9 @@ function normalizeFurniture<T extends DocumentData>(d: T): T {
   const kind = d.kind in BUILTIN_FURNITURE ? d.kind : 'cabinet';
   const shelfCols = Array.isArray(d.shelfCols) ? d.shelfCols : [];
   const shelfNames = fixShelfNames(d.shelfNames, shelfCols.length, false);
-  return { ...d, kind, shelfCols, shelfNames };
+  // 舊資料只有 rotated（true＝90°）
+  const rotation = d.rotation != null ? toRotation(d.rotation) : d.rotated ? 90 : 0;
+  return { ...d, kind, shelfCols, shelfNames, rotation, rotated: rotation % 180 !== 0 };
 }
 
 /** 層名陣列對齊層數：多的截掉、少的補 null、空白變 null */
@@ -1564,9 +1610,16 @@ function fixShelfNames(names: (string | null)[] | undefined, length: number, str
   });
 }
 
-/** 在地板上實際佔的格子（旋轉 90° 時寬高對調） */
-export function footprint(x: { x: number; y: number; w: number; h: number; rotated: boolean }): Rect {
-  return { x: x.x, y: x.y, w: x.rotated ? x.h : x.w, h: x.rotated ? x.w : x.h };
+/** 在地板上實際佔的格子（轉 90° 或 270° 時寬高對調） */
+export function footprint(x: { x: number; y: number; w: number; h: number; rotation?: number; rotated?: boolean }): Rect {
+  const swap = x.rotation != null ? toRotation(x.rotation) % 180 !== 0 : !!x.rotated;
+  return { x: x.x, y: x.y, w: swap ? x.h : x.w, h: swap ? x.w : x.h };
+}
+
+/** 角度換成 0、90、180、270（-90 → 270、360 → 0；不是 90 的倍數就取最接近的） */
+export function toRotation(deg: number): Rotation {
+  const n = ((Math.round((Number(deg) || 0) / 90) % 4) + 4) % 4;
+  return (n * 90) as Rotation;
 }
 
 function checkLayout(l: { x: number; y: number; w: number; h: number }) {
