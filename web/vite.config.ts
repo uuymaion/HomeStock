@@ -3,6 +3,8 @@ import preact from '@preact/preset-vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  // GitHub Pages 的網址是 https://<帳號>.github.io/HomeStock/，部署時用 BASE_PATH=/HomeStock/
+  base: process.env.BASE_PATH || '/',
   // Firebase SDK 本身就約 500KB，service worker 會快取起來，第二次開啟不用重新下載
   build: { chunkSizeWarningLimit: 1000 },
   plugins: [
@@ -15,8 +17,9 @@ export default defineConfig({
         short_name: 'HomeStock',
         description: '全家一起用的家裡物品管理：放在哪、何時過期、多久用一次、何時補貨',
         lang: 'zh-Hant-TW',
-        start_url: '/',
-        scope: '/',
+        // 相對於 manifest 的位置，放在子路徑（GitHub Pages）也能用
+        start_url: '.',
+        scope: '.',
         display: 'standalone',
         orientation: 'any',
         background_color: '#101512',
