@@ -26,8 +26,8 @@ export function ViewToggle({ current }: { current: 'map' | 'list' }) {
   );
 }
 
-const TOOL_HINT: Record<MapTool, string> = {
-  move: '移動模式：拖曳傢俱，會自動對齊格子；點一下可以改名稱、收納、大小、旋轉或刪除。',
+// 移動模式不顯示說明條；畫牆、畫門時才提示
+const TOOL_HINT: Record<Exclude<MapTool, 'move'>, string> = {
   wall: '畫牆模式：在格線交叉點之間拖曳，會自動拉直。點一下已經有的牆可以刪除。',
   door: '畫門模式：和畫牆一樣在交叉點之間拖曳（橘色）；畫在牆上會把那一段牆換成門。點一下已經有的門可以刪除。',
 };
@@ -157,10 +157,9 @@ export function MapScreen({ roomId }: { roomId: string | null }) {
         )}
       </div>
 
-      {editing && (
-        <div class="mode-hint" role="status" style={tool !== 'move' ? { borderColor: 'var(--brand)', background: 'var(--brand-bg)' } : undefined}>
-          <b>{tool === 'move' ? '移動' : tool === 'wall' ? '畫牆中' : '畫門中'}</b>　{TOOL_HINT[tool]}
-          {tool === 'move' && <span class="mouse-only" style={{ display: 'inline' }}>鍵盤：選好傢俱後按 Q／R 轉 90°，W A S D 移一格。</span>}
+      {editing && tool !== 'move' && (
+        <div class="mode-hint" role="status" style={{ borderColor: 'var(--brand)', background: 'var(--brand-bg)' }}>
+          <b>{tool === 'wall' ? '畫牆中' : '畫門中'}</b>　{TOOL_HINT[tool]}
         </div>
       )}
 
