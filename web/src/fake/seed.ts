@@ -55,10 +55,12 @@ export async function seedDemoFamily(db: FakeDb): Promise<void> {
   ];
   tags.forEach(([id, kind, name], i) => put(`tags/${id}`, { name, kind, createdAt: ts(-60 + i * 0.01) }));
 
-  // 自訂傢俱樣板
-  put('furnitureTemplates/fridge', { name: '冰箱', icon: 'fridge', w: 1, h: 1, createdAt: ts(-50) });
-  put('furnitureTemplates/sofa', { name: '沙發', icon: 'sofa', w: 3, h: 1, createdAt: ts(-50) });
-  put('furnitureTemplates/washer', { name: '洗衣機', icon: 'washer', w: 1, h: 1, createdAt: ts(-50) });
+  // 自訂傢俱樣板（外觀、大小、可以放東西的層格和層名）
+  const tpl = (id: string, name: string, kind: string, w: number, h: number, shelfCols: number[], shelfNames: (string | null)[] = shelfCols.map(() => null)) =>
+    put(`furnitureTemplates/${id}`, { name, kind, w, h, shelfCols, shelfNames, createdAt: ts(-50) });
+  tpl('wardrobe', '衣櫃', 'cabinet', 3, 1, [2, 1, 3], ['上層', '吊衣區', '抽屜']);
+  tpl('shoes', '鞋櫃', 'cabinet', 2, 1, [2, 2, 2, 2]);
+  tpl('single', '單人床', 'bed', 1, 2, []);
 
   // 房間
   const room = (id: string, name: string, w: number, h: number, vis = shared, at = -55) =>
@@ -67,27 +69,43 @@ export async function seedDemoFamily(db: FakeDb): Promise<void> {
   room('kitchen', '廚房', 8, 6, shared, -54);
   room('living', '客廳', 10, 8, shared, -53);
   room('storage', '儲藏室', 5, 4, shared, -52);
+  room('bedroom', '臥室', 7, 6, shared, -51.5);
   room('mom', '媽媽的房間', 8, 6, { shared: false, ownerUid: MOM }, -51);
 
-  // 櫃子：shelfCols 每層格數
-  const cab = (id: string, roomId: string, name: string, shelfCols: number[], x: number, y: number, w: number, h: number, rotated = false) =>
-    put(`cabinets/${id}`, { roomId, name, shelfCols, x, y, w, h, rotated, ...shared, ...stamp(-50) });
-  cab('mirror', 'bath', '鏡櫃', [3, 2, 2], 0, 0, 2, 1);
-  cab('sink', 'bath', '洗手台下', [2], 3, 0, 2, 1);
-  cab('pantry', 'kitchen', '櫥櫃', [3, 3, 2], 0, 0, 3, 1);
-  cab('tv', 'living', '電視櫃', [2, 2], 3, 0, 3, 1);
-  cab('shelf', 'storage', '層架', [2, 2, 2, 2], 0, 0, 1, 3, false);
-
-  // 傢俱
-  const fur = (id: string, roomId: string, kind: string, x: number, y: number, w: number, h: number, extra: Data = {}) =>
-    put(`furniture/${id}`, { roomId, kind, name: null, icon: null, x, y, w, h, rotated: false, ...shared, ...stamp(-49), ...extra });
-  fur('f-fridge', 'kitchen', 'custom', 6, 0, 1, 1, { name: '冰箱', icon: 'fridge' });
-  fur('f-ktable', 'kitchen', 'table', 3, 3, 2, 1);
-  fur('f-chair1', 'kitchen', 'chair', 3, 4, 1, 1);
-  fur('f-chair2', 'kitchen', 'chair', 4, 4, 1, 1);
-  fur('f-sofa', 'living', 'custom', 3, 6, 3, 1, { name: '沙發', icon: 'sofa' });
-  fur('f-ltable', 'living', 'table', 3, 4, 2, 1);
-  fur('f-washer', 'bath', 'custom', 5, 3, 1, 1, { name: '洗衣機', icon: 'washer' });
+  // 傢俱：shelfCols 每層格數（空陣列＝只當擺設），shelfNames 每層名稱（null＝第 N 層）
+  const fur = (
+    id: string,
+    roomId: string,
+    kind: string,
+    name: string,
+    shelfCols: number[],
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    extra: Data = {},
+  ) => put(`cabinets/${id}`, { roomId, kind, name, shelfCols, shelfNames: shelfCols.map(() => null), x, y, w, h, rotated: false, ...shared, ...stamp(-50), ...extra });
+  fur('mirror', 'bath', 'cabinet', '鏡櫃', [3, 2, 2], 0, 0, 2, 1);
+  fur('sink', 'bath', 'cabinet', '洗手台下', [2], 3, 0, 2, 1);
+  fur('f-washer', 'bath', 'washer', '洗衣機', [], 5, 3, 1, 1);
+  fur('f-toilet', 'bath', 'toilet', '馬桶', [], 0, 3, 1, 1);
+  fur('pantry', 'kitchen', 'cabinet', '櫥櫃', [3, 3, 2], 0, 0, 3, 1, { shelfNames: ['上層', null, '下層'] });
+  fur('f-fridge', 'kitchen', 'fridge', '冰箱', [2, 2], 6, 0, 1, 1, { shelfNames: ['冷藏', '冷凍'] });
+  fur('f-ktable', 'kitchen', 'table', '餐桌', [], 3, 3, 2, 1);
+  fur('f-chair1', 'kitchen', 'chair', '椅子', [], 3, 4, 1, 1);
+  fur('f-chair2', 'kitchen', 'chair', '椅子', [], 4, 4, 1, 1);
+  fur('tv', 'living', 'tv', '電視櫃', [2, 2], 3, 0, 3, 1);
+  fur('f-sofa', 'living', 'sofa', '沙發', [], 3, 6, 3, 1);
+  fur('f-ltable', 'living', 'table', '茶几', [], 3, 4, 2, 1);
+  fur('f-plant', 'living', 'plant', '盆栽', [], 0, 0, 1, 1);
+  fur('shelf', 'storage', 'shelf', '層架', [2, 2, 2, 2], 0, 0, 1, 3);
+  fur('wardrobe', 'bedroom', 'cabinet', '衣櫃', [2, 1, 3], 0, 0, 3, 1, { shelfNames: ['上層', '吊衣區', '抽屜'] });
+  fur('bed', 'bedroom', 'bed', '媽媽的床', [1, 1], 0, 2, 2, 3, { shelfNames: ['床底左', '床底右'] });
+  fur('f-bplant', 'bedroom', 'plant', '盆栽', [], 2, 2, 1, 1);
+  fur('f-desk', 'bedroom', 'desk', '書桌', [], 4, 0, 3, 1);
+  fur('f-bchair', 'bedroom', 'chair', '椅子', [], 5, 1, 1, 1);
+  fur('bshelf', 'bedroom', 'shelf', '層架', [2, 2, 2], 6, 3, 1, 3);
+  fur('m-desk', 'mom', 'desk', '書桌', [], 5, 0, 3, 1, { shared: false, ownerUid: MOM });
 
   // 牆和門（浴室圍出 L 形，其他房間只有門）
   const edge = (id: string, roomId: string, kind: string, x: number, y: number, horizontal: boolean, length: number) =>
@@ -102,6 +120,12 @@ export async function seedDemoFamily(db: FakeDb): Promise<void> {
   edge('d1', 'bath', 'door', 1, 5, true, 1);
   edge('d2', 'kitchen', 'door', 0, 4, false, 1);
   edge('d3', 'living', 'door', 9, 8, true, 1);
+  edge('bw1', 'bedroom', 'wall', 0, 0, true, 7);
+  edge('bw2', 'bedroom', 'wall', 0, 0, false, 6);
+  edge('bw3', 'bedroom', 'wall', 7, 0, false, 6);
+  edge('bw4', 'bedroom', 'wall', 0, 6, true, 3);
+  edge('bw5', 'bedroom', 'wall', 5, 6, true, 2);
+  edge('bd1', 'bedroom', 'door', 3, 6, true, 2);
 
   // 盒子
   put('boxes/medbox', { name: '藥盒', roomId: 'bath', cabinetId: 'mirror', shelf: 1, slot: 0, ...shared, ...stamp(-45) });
@@ -146,6 +170,12 @@ export async function seedDemoFamily(db: FakeDb): Promise<void> {
   item('remote', -15, { name: '冷氣遙控器電池', categoryId: 'c-elec', tagIds: ['t-battery'], ...inCab('tv', 'living', 0, 1) });
   item('hdmi', -10, { name: 'HDMI 線', categoryId: 'c-elec', ...inCab('tv', 'living', 1, 0) });
   item('umbrella', -5, { name: '折疊傘', roomId: 'living' });
+  item('quilt', -9, { name: '冬被', ...inCab('wardrobe', 'bedroom', 0, 0) });
+  item('pillowcase', -8.5, { name: '枕頭套', ...inCab('wardrobe', 'bedroom', 0, 0), quantity: 2 });
+  item('tie', -8, { name: '領帶', ...inCab('wardrobe', 'bedroom', 1, 0) });
+  item('socks', -7.5, { name: '襪子', ...inCab('wardrobe', 'bedroom', 2, 0), quantity: 10, restockThreshold: 4 });
+  item('suitcase', -7, { name: '行李箱', ...inCab('bed', 'bedroom', 0, 0) });
+  item('ice', -6.5, { name: '冰塊盒', ...inCab('f-fridge', 'kitchen', 1, 0) });
   item('jewel', -4, { name: '首飾盒', roomId: 'mom', shared: false, ownerUid: MOM });
 
   // 照片：畫幾張簡單的示意圖

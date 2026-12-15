@@ -2,6 +2,7 @@
 
 import { useEffect } from 'preact/hooks';
 import { ConfirmHost, go, store, toast, Toasts, useHome, useRoute, type Route } from './core';
+import { FurnitureDefs } from './furnitureArt';
 import { Icon } from './icons';
 import { Home } from './screens/Home';
 import { ItemDetail } from './screens/ItemDetail';
@@ -66,6 +67,7 @@ export function App() {
 
   return (
     <div class="app">
+      <FurnitureDefs />
       <Nav route={route} shoppingCount={state.shopping.length} />
       <main class="main">
         <Screen route={route} />

@@ -17,7 +17,7 @@ export type { HomeState, HomeErrorCode, SearchOptions, RestockEvent, Rect, KeyVa
 export { compressPhoto, photoUrl, bytesToBlob, MAX_PHOTOS_PER_ITEM, type CompressedPhoto } from './photos';
 export { isFirebaseConfigured, dataMode, type DataMode } from './firebase';
 export { DEMO_CODE, DEMO_PASSWORD } from './fake/seed';
-export { BUILTIN_FURNITURE, footprint } from './store';
+export { BUILTIN_FURNITURE, FURNITURE_KINDS, footprint } from './store';
 export { registerPWA, pwaState, type PWAState } from './pwa';
 
 let shared: HomeStore | null = null;

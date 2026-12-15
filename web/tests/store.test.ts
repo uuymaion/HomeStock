@@ -124,7 +124,7 @@ describe('HomeStore（模擬器）', () => {
     await waitFor(mom.store, (s) => s.items.length === 0 && s.cabinets.length === 0 && s.rooms.length === 1);
   });
 
-  it('櫃子格數不合法會被擋；減少格數時物品移到最接近的格子', async () => {
+  it('傢俱格數不合法會被擋；減少格數時物品移到最接近的格子', async () => {
     const s = dad.store.getState();
     const cab = s.cabinets[0];
     expect(() => dad.store.addItem({ name: 'x', placement: { cabinetId: cab.id, shelf: 1, slot: 2 } })).toThrow(/沒有這一格/);
@@ -221,7 +221,8 @@ describe('HomeStore（模擬器）', () => {
     const cabId = dad.store.addCabinet({ roomId, name: '電視櫃', shelfCols: [2] });
     const cab = dad.store.cabinet(cabId)!;
     const bed = dad.store.addFurniture(roomId, 'bed'); // 2×3
-    const f = dad.store.getState().furniture.find((x) => x.id === bed)!;
+    const f = dad.store.cabinet(bed)!;
+    expect(f).toMatchObject({ kind: 'bed', name: '床', shelfCols: [], shelfNames: [] });
     expect(dad.store.canPlace(roomId, { x: f.x, y: f.y, w: f.w, h: f.h }, bed)).toBe(true);
     expect(dad.store.canPlace(roomId, { x: cab.x, y: cab.y, w: 1, h: 1 }, bed)).toBe(false);
     expect(() => dad.store.addFurniture(roomId, 'bed')).toThrow(/沒有空位/);
@@ -244,13 +245,28 @@ describe('HomeStore（模擬器）', () => {
     expect(() => dad.store.addDoor(roomId, { x: 3, y: 0, horizontal: true, length: 2 })).toThrow(/超出地板/);
     expect(dad.store.minRoomSize(roomId).w).toBe(4);
 
-    const tpl = dad.store.addFurnitureTemplate({ name: '冰箱', icon: 'fridge', w: 1, h: 1 });
+    // 床打開「可以放東西」、取名字、層取名字 → 可以放物品，位置文字用自訂名稱
+    dad.store.updateCabinet(bed, { name: '媽媽的床', shelfCols: [2], shelfNames: ['床底'] });
+    await waitFor(dad.store, (s) => s.cabinets.some((c) => c.id === bed && c.shelfCols.length === 1));
+    const sock = dad.store.addItem({ name: '襪子', placement: { cabinetId: bed, shelf: 0, slot: 1 } });
+    const s1 = await waitFor(mom.store, (s) => s.items.some((i) => i.id === sock) && s.cabinets.some((c) => c.id === bed && c.name === '媽媽的床'));
+    expect(mom.store.placementText(s1.items.find((i) => i.id === sock)!)).toBe('客廳 › 媽媽的床 › 床底 › 第 2 格');
+    expect(mom.store.storageIn(roomId).map((c) => c.id).sort()).toEqual([bed, cabId].sort());
+    // 關掉「可以放東西」：物品移到房間地上
+    dad.store.updateCabinet(bed, { shelfCols: [] });
+    await waitFor(mom.store, (s) => s.items.some((i) => i.id === sock && i.cabinetId == null && i.roomId === roomId));
+    expect(dad.store.cabinet(bed)?.shelfNames).toEqual([]);
+    dad.store.deleteItem(sock);
+
+    // 自訂樣板記得外觀、大小和收納設定（含層名）
+    const tpl = dad.store.addFurnitureTemplate({ name: '冰箱', kind: 'fridge', w: 1, h: 1, shelfCols: [1, 2], shelfNames: ['冷藏', ''] });
     await waitFor(mom.store, (s) => s.furnitureTemplates.some((t) => t.id === tpl) && s.edges.some((e) => e.roomId === roomId));
+    expect(mom.store.getState().furnitureTemplates.find((t) => t.id === tpl)).toMatchObject({ kind: 'fridge', shelfCols: [1, 2], shelfNames: ['冷藏', null] });
     const fridge = mom.store.addFurniture(roomId, { templateId: tpl });
     mom.store.deleteFurnitureTemplate(tpl);
-    await waitFor(dad.store, (s) => s.furniture.some((x) => x.id === fridge && x.name === '冰箱') && !s.furnitureTemplates.length);
+    await waitFor(dad.store, (s) => s.cabinets.some((x) => x.id === fridge && x.name === '冰箱' && x.kind === 'fridge' && x.shelfNames[0] === '冷藏') && !s.furnitureTemplates.length);
     dad.store.deleteRoom(roomId);
-    await waitFor(mom.store, (s) => !s.furniture.some((x) => x.roomId === roomId) && !s.edges.some((e) => e.roomId === roomId));
+    await waitFor(mom.store, (s) => !s.cabinets.some((x) => x.roomId === roomId) && !s.edges.some((e) => e.roomId === roomId));
     expect(errors).toEqual([]);
   });
 

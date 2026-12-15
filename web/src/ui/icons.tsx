@@ -64,7 +64,6 @@ const P: Record<string, string> = {
 export type IconName = keyof typeof P;
 
 /** 自訂傢俱可以選的圖示 */
-export const FURNITURE_ICONS: IconName[] = ['fridge', 'washer', 'sofa', 'tv', 'lamp', 'plant', 'toilet', 'bath', 'desk', 'shelf', 'piano', 'bike', 'table', 'bed', 'chair', 'cube'];
 
 export function Icon({ name, size, class: cls }: { name: IconName | string; size?: 'sm'; class?: string }) {
   const d = P[name as IconName] ?? P.cube;

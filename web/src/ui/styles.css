@@ -1081,58 +1081,74 @@ input[type='time'].input {
 }
 .piece {
   position: absolute;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  padding: 2px;
-  overflow: hidden;
-  text-align: center;
 }
-.piece.cabinet {
-  /* 木櫃：比地板亮的木色 */
-  background: linear-gradient(180deg, #9c7650, #866241);
-  border: 1px solid #3f2c1b;
-  border-radius: 3px;
-  box-shadow: inset 0 0 0 2px rgba(255, 230, 190, 0.12), 0 1px 0 rgba(0, 0, 0, 0.4);
+/* 傢俱的俯視圖：陰影讓它浮在地板上 */
+.piece .furniture-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(3px 5px 3px rgba(25, 12, 4, 0.55)) drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35));
+  pointer-events: none;
+}
+.piece.tappable {
   cursor: pointer;
 }
-.piece.cabinet.pick-on {
+.piece.tappable:hover .furniture-art {
+  filter: drop-shadow(3px 5px 3px rgba(25, 12, 4, 0.55)) drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35)) brightness(1.08);
+}
+.piece.pick-on {
   outline: 2px solid var(--brand);
-  outline-offset: 1px;
-}
-.piece.furniture {
-  background: #3a463d;
-  border: 1px solid #23302a;
+  outline-offset: 2px;
+  background: rgba(145, 185, 154, 0.18);
   border-radius: 3px;
-  color: #c9d3ca;
 }
+/* 選位置時，只當擺設的傢俱淡一點（不能選） */
+.piece.dim .furniture-art {
+  opacity: 0.55;
+}
+/* 名稱：貼在下緣 */
 .piece .label {
-  font-size: 12px;
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  transform: translateX(-50%);
+  font-size: 11px;
   font-weight: 600;
-  line-height: 1.2;
-  color: #fff8ee;
-  background: rgba(30, 20, 12, 0.55);
-  padding: 1px 4px;
+  line-height: 1.3;
+  color: #fff3df;
+  background: rgba(30, 20, 12, 0.62);
+  padding: 0 4px;
   border-radius: 3px;
-  max-width: 100%;
+  max-width: calc(100% - 6px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  pointer-events: none;
 }
-.piece .meta {
-  font-size: 11px;
-  color: #fff3df;
-  background: rgba(30, 20, 12, 0.45);
+/* 可以放東西的傢俱：右上角綠色圓圈是物品數量 */
+.piece .count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 4px;
-  border-radius: 3px;
-  white-space: nowrap;
+  border-radius: 9px;
+  background: var(--brand);
+  color: #0f1a13;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
 }
-.piece.furniture .label {
-  background: rgba(16, 21, 18, 0.6);
-  color: #dfe6df;
-  font-weight: 500;
+.piece .count.zero {
+  background: #26382b;
+  color: var(--brand);
+  box-shadow: inset 0 0 0 1px var(--brand), 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 .piece.editing {
   cursor: grab;
@@ -1372,4 +1388,73 @@ button.plain {
 .section-head.plain-head {
   border-bottom: 0;
   color: var(--text);
+}
+
+/* 清單裡的傢俱小圖 */
+.furniture-thumb {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+.furniture-thumb .furniture-art {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(1px 2px 1px rgba(0, 0, 0, 0.45));
+}
+
+/* 選傢俱種類：小圖＋名稱 */
+.kind-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 6px;
+}
+.kind-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 72px;
+  padding: 8px 4px 6px;
+  border: 1px solid var(--line-weak);
+  border-radius: var(--r-sm);
+  background: #4f3b2a;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.kind-grid button:hover {
+  border-color: var(--line);
+}
+.kind-grid button.on {
+  border-color: var(--brand);
+  box-shadow: inset 0 0 0 1px var(--brand);
+}
+.kind-grid .small.muted {
+  color: #d9c8b0;
+}
+.kind-grid .dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--brand);
+  vertical-align: middle;
+}
+
+/* 收合的「更多」區塊 */
+details.more > summary {
+  cursor: pointer;
+  color: var(--text2);
+  font-size: 14px;
+  padding: 6px 0;
+}
+details.more > summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.shelf-row .input {
+  min-width: 0;
 }

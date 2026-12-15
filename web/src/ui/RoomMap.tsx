@@ -1,19 +1,21 @@
 // 網格地圖：木質俯視 2D 地板。地圖頁和「選位置」共用。
 //
 // 模式：
-// - view：點櫃子 → onCabinet
-// - pick：選位置用；點櫃子 → onCabinet，點空地板 → onFloor
-// - edit：依工具 —— move：拖曳櫃子和傢俱（對齊格子、不能重疊），點一下選取；
+// - view：點可以放東西的傢俱 → onCabinet（只當擺設的傢俱點了沒反應）
+// - pick：選位置用；點可以放東西的傢俱 → onCabinet，點空地板 → onFloor
+// - edit：依工具 —— move：拖曳傢俱（對齊格子、不能重疊），點一下選取；
 //         wall／door：從格線交叉點拖到另一點畫（自動拉直），點一下已有的刪除。
 //         門就是另一種顏色（橘色）的牆；畫在牆上時，那一段牆會換成門
 
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { BUILTIN_FURNITURE, footprint, type Cabinet, type Furniture, type Rect, type Room } from '../index';
+import { footprint, hasStorage, type Cabinet, type Rect, type Room } from '../index';
 import { attempt, store } from './core';
+import { FurnitureArt } from './furnitureArt';
 import { Icon } from './icons';
 
 export type MapTool = 'move' | 'wall' | 'door';
-export type PieceRef = { type: 'cabinet' | 'furniture'; id: string };
+/** 地圖上選到的傢俱 */
+export type PieceRef = { id: string };
 
 interface Props {
   room: Room;
@@ -23,7 +25,7 @@ interface Props {
   onSelect?: (p: PieceRef | null) => void;
   onCabinet?: (c: Cabinet) => void;
   onFloor?: (x: number, y: number) => void;
-  /** pick 模式：目前選到的櫃子或地板格 */
+  /** pick 模式：目前選到的傢俱或地板格 */
   pickedCabinetId?: string | null;
   pickedFloor?: { x: number; y: number } | null;
   compact?: boolean;
@@ -31,7 +33,6 @@ interface Props {
 
 interface Drag {
   id: string;
-  type: 'cabinet' | 'furniture';
   startX: number;
   startY: number;
   orig: Rect;
@@ -49,12 +50,6 @@ interface WallDraft {
 
 const WALL_COLOR = '#e3dccf';
 const DOOR_COLOR = '#d9a052';
-
-const FURNITURE_ICON: Record<string, string> = { table: 'table', bed: 'bed', chair: 'chair' };
-
-export function furnitureLabel(f: Furniture): string {
-  return f.kind === 'custom' ? (f.name ?? '傢俱') : BUILTIN_FURNITURE[f.kind].name;
-}
 
 export function RoomMap(props: Props) {
   const { room, mode } = props;
@@ -84,8 +79,7 @@ export function RoomMap(props: Props) {
   }, [room.gridW, userZoomed, props.compact]);
 
   // 存檔後雲端還沒回來前，先顯示新位置
-  const cabinets = store.cabinetsIn(room.id);
-  const furniture = store.furnitureIn(room.id);
+  const pieces = store.cabinetsIn(room.id);
   const edges = store.edgesIn(room.id);
   useEffect(() => {
     if (!Object.keys(pending).length) return;
@@ -101,13 +95,13 @@ export function RoomMap(props: Props) {
     return { x: (e.clientX - r.left) / cell, y: (e.clientY - r.top) / cell };
   };
 
-  // ── 拖曳櫃子／傢俱 ──
-  const onPieceDown = (e: PointerEvent, type: 'cabinet' | 'furniture', p: Cabinet | Furniture) => {
+  // ── 拖曳傢俱 ──
+  const onPieceDown = (e: PointerEvent, p: Cabinet) => {
     if (tool !== 'move') return;
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const orig = footprint(p);
-    setDrag({ id: p.id, type, startX: e.clientX, startY: e.clientY, orig, rect: orig, valid: true, moved: false });
+    setDrag({ id: p.id, startX: e.clientX, startY: e.clientY, orig, rect: orig, valid: true, moved: false });
   };
   const onPieceMove = (e: PointerEvent) => {
     if (!drag) return;
@@ -122,16 +116,16 @@ export function RoomMap(props: Props) {
     const d = drag;
     setDrag(null);
     if (!d.moved) {
-      props.onSelect?.({ type: d.type, id: d.id });
+      props.onSelect?.({ id: d.id });
       return;
     }
     if (!d.valid || (d.rect.x === d.orig.x && d.rect.y === d.orig.y)) return;
-    const src = d.type === 'cabinet' ? store.cabinet(d.id) : store.getState().furniture.find((f) => f.id === d.id);
+    const src = store.cabinet(d.id);
     if (!src) return;
     const layout = { x: d.rect.x, y: d.rect.y, w: src.w, h: src.h, rotated: src.rotated };
-    const ok = attempt(() => (d.type === 'cabinet' ? store.updateCabinetLayout(d.id, layout) : store.updateFurnitureLayout(d.id, layout)));
+    const ok = attempt(() => store.updateCabinetLayout(d.id, layout));
     if (ok) setPending({ ...pending, [d.id]: d.rect });
-    props.onSelect?.({ type: d.type, id: d.id });
+    props.onSelect?.({ id: d.id });
   };
 
   // ── 畫牆 ──
@@ -214,10 +208,10 @@ export function RoomMap(props: Props) {
   const sel = props.selected;
 
   const pieceStyle = (r: Rect) => ({
-    left: `${r.x * cell + 2}px`,
-    top: `${r.y * cell + 2}px`,
-    width: `${r.w * cell - 4}px`,
-    height: `${r.h * cell - 4}px`,
+    left: `${r.x * cell}px`,
+    top: `${r.y * cell}px`,
+    width: `${r.w * cell}px`,
+    height: `${r.h * cell}px`,
   });
 
   return (
@@ -246,51 +240,48 @@ export function RoomMap(props: Props) {
           />
         )}
 
-        {furniture.map((f) => {
-          const r = rectOf(f);
-          const isDrag = drag?.id === f.id;
-          const invalid = isDrag ? !drag!.valid : !store.canPlace(room.id, footprint(f), f.id);
-          const icon = f.kind === 'custom' ? (f.icon ?? 'cube') : FURNITURE_ICON[f.kind];
-          const big = r.w * r.h > 1 && cell * Math.max(r.w, r.h) >= 70;
-          return (
-            <div
-              key={f.id}
-              class={`piece furniture ${editing && tool === 'move' ? 'editing' : ''} ${sel?.id === f.id ? 'selected' : ''} ${isDrag ? 'dragging' : ''} ${invalid && editing ? 'invalid' : ''}`}
-              style={{ ...pieceStyle(r), pointerEvents: drawing ? 'none' : undefined }}
-              title={furnitureLabel(f)}
-              onPointerDown={(e) => onPieceDown(e as PointerEvent, 'furniture', f)}
-              onPointerMove={onPieceMove as never}
-              onPointerUp={onPieceUp}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <Icon name={icon} size={cell < 36 ? 'sm' : undefined} />
-              {big && <span class="label">{furnitureLabel(f)}</span>}
-            </div>
-          );
-        })}
-
-        {cabinets.map((c) => {
+        {pieces.map((c) => {
           const r = rectOf(c);
           const isDrag = drag?.id === c.id;
           const invalid = isDrag ? !drag!.valid : !store.canPlace(room.id, footprint(c), c.id);
-          const count = store.itemCountInCabinet(c.id);
-          const showMeta = r.h * cell >= 52 || r.w * cell >= 120;
+          const storage = hasStorage(c);
+          const count = storage ? store.itemCountInCabinet(c.id) : 0;
+          const tappable = !editing && storage && !!props.onCabinet;
+          const showLabel = r.w * cell >= 56 || (r.h * cell >= 56 && r.w * cell >= 40);
+          // 拖曳中的位置可能和存好的不同：旋轉狀態不變，只換位置
           return (
             <div
               key={c.id}
-              class={`piece cabinet ${editing && tool === 'move' ? 'editing' : ''} ${sel?.id === c.id ? 'selected' : ''} ${isDrag ? 'dragging' : ''} ${invalid && editing ? 'invalid' : ''} ${props.pickedCabinetId === c.id ? 'pick-on' : ''}`}
+              class={[
+                'piece',
+                storage ? 'storage' : 'decor',
+                editing && tool === 'move' ? 'editing' : '',
+                tappable ? 'tappable' : '',
+                sel?.id === c.id ? 'selected' : '',
+                isDrag ? 'dragging' : '',
+                invalid && editing ? 'invalid' : '',
+                props.pickedCabinetId === c.id ? 'pick-on' : '',
+                mode === 'pick' && !storage ? 'dim' : '',
+              ].join(' ')}
               style={{ ...pieceStyle(r), pointerEvents: drawing ? 'none' : undefined }}
-              title={`${c.name}（${count} 個）`}
-              onPointerDown={(e) => onPieceDown(e as PointerEvent, 'cabinet', c)}
+              title={storage ? `${c.name}（${count} 個）` : c.name}
+              onPointerDown={(e) => onPieceDown(e as PointerEvent, c)}
               onPointerMove={onPieceMove as never}
               onPointerUp={onPieceUp}
               onClick={(e) => {
+                // 只當擺設的傢俱：點了等於點地板（選位置時可以選它旁邊的地板）
+                if (!editing && !storage) return;
                 e.stopPropagation();
-                if (!editing) props.onCabinet?.(c);
+                if (tappable) props.onCabinet?.(c);
               }}
             >
-              <span class="label">{c.name}</span>
-              {showMeta && <span class="meta">{count} 個</span>}
+              <FurnitureArt kind={c.kind} w={c.w} h={c.h} rotated={c.rotated} />
+              {storage && (
+                <span class={`count ${count ? '' : 'zero'}`} aria-label={`${count} 個物品`}>
+                  {count}
+                </span>
+              )}
+              {showLabel && <span class="label">{c.name}</span>}
             </div>
           );
         })}

@@ -70,15 +70,24 @@ export interface Room extends WithId, Visibility, Stamped {
 }
 
 /** families/{familyId}/cabinets/{id} */
+/**
+ * families/{familyId}/cabinets/{id}：地圖上的傢俱（櫃子、床、桌子……都是同一種資料）。
+ * shelfCols 不是空的就「可以放東西」，像櫃子一樣有層和格。
+ */
 export interface Cabinet extends WithId, Visibility, Stamped {
   roomId: string;
+  /** 外觀（地圖上畫成什麼樣子） */
+  kind: FurnitureKind;
+  /** 名稱，例如「媽媽的床」；預設是種類名稱 */
   name: string;
   /**
-   * 每一層有幾格，陣列長度就是層數。
+   * 每一層有幾格，陣列長度就是層數；空陣列＝不能放東西（只當擺設）。
    * 例如 [3, 2, 2]：第 1 層 3 格、第 2、3 層各 2 格。
    * 層和格都從 0 開始編號（顯示時再 +1）。
    */
   shelfCols: number[];
+  /** 每一層的名稱（和 shelfCols 一樣長）；null 或空字串＝用預設的「第 N 層」 */
+  shelfNames: (string | null)[];
   // 以下是在網格地板上的位置和大小（地圖用）
   x: number;
   y: number;
@@ -86,6 +95,9 @@ export interface Cabinet extends WithId, Visibility, Stamped {
   h: number;
   rotated: boolean;
 }
+
+/** 傢俱就是 Cabinet（資料存在 cabinets 集合，物品用 cabinetId 指向它） */
+export type Furniture = Cabinet;
 
 /** families/{familyId}/boxes/{id}：放在櫃子某一格，或直接放在房間 */
 export interface Box extends WithId, Visibility, Stamped {
@@ -185,29 +197,30 @@ export type ItemStatus =
 // ───────────────────────── 地圖 ─────────────────────────
 
 /** 內建傢俱；custom＝從自訂傢俱樣板放上去的 */
-export type FurnitureKind = 'table' | 'bed' | 'chair' | 'custom';
+/** 傢俱的外觀種類 */
+export type FurnitureKind =
+  | 'cabinet'
+  | 'shelf'
+  | 'bed'
+  | 'table'
+  | 'chair'
+  | 'sofa'
+  | 'desk'
+  | 'fridge'
+  | 'washer'
+  | 'tv'
+  | 'toilet'
+  | 'bath'
+  | 'plant';
 
-/** families/{familyId}/furniture/{id}：地圖上的傢俱（只當擺設，不能放東西） */
-export interface Furniture extends WithId, Visibility, Stamped {
-  roomId: string;
-  kind: FurnitureKind;
-  /** 自訂傢俱的名稱和圖示（從樣板複製過來，刪掉樣板也不受影響） */
-  name: string | null;
-  icon: string | null;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  /** 旋轉 90°：佔的格子寬高對調 */
-  rotated: boolean;
-}
-
-/** families/{familyId}/furnitureTemplates/{id}：自訂傢俱樣板，全家共用 */
+/** families/{familyId}/furnitureTemplates/{id}：自訂傢俱樣板，全家共用（記得外觀、大小和收納設定） */
 export interface FurnitureTemplate extends WithId {
   name: string;
-  icon: string;
+  kind: FurnitureKind;
   w: number;
   h: number;
+  shelfCols: number[];
+  shelfNames: (string | null)[];
   createdAt: Timestamp;
 }
 

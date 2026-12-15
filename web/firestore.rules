@@ -143,6 +143,7 @@ service cloud.firestore {
           && (request.resource.data.shared == resource.data.shared || resource.data.ownerUid == request.auth.uid);
       }
 
+      // 地圖上的傢俱（櫃子、床、桌子……）。shelfCols 是空的＝只當擺設，不能放東西
       match /cabinets/{cabinetId} {
         allow read: if isMember() && canRead();
         allow delete: if isMember() && canSee(resource.data);
@@ -152,8 +153,12 @@ service cloud.firestore {
           && isNonEmptyString(request.resource.data.name, 50)
           && request.resource.data.roomId is string
           && request.resource.data.shelfCols is list
-          && request.resource.data.shelfCols.size() >= 1
-          && request.resource.data.shelfCols.size() <= 50;
+          && request.resource.data.shelfCols.size() <= 50
+          // 舊資料可能沒有 kind、shelfNames，所以有才檢查
+          && (!('kind' in request.resource.data) || request.resource.data.kind is string)
+          && (!('shelfNames' in request.resource.data)
+              || (request.resource.data.shelfNames is list
+                  && request.resource.data.shelfNames.size() == request.resource.data.shelfCols.size()));
       }
 
       match /boxes/{boxId} {
@@ -164,16 +169,6 @@ service cloud.firestore {
           && visibilityOk(request.resource.data)
           && isNonEmptyString(request.resource.data.name, 50)
           && request.resource.data.roomId is string;
-      }
-
-      match /furniture/{furnitureId} {
-        allow read: if isMember() && canRead();
-        allow delete: if isMember() && canSee(resource.data);
-        allow create, update: if isMember()
-          && (resource == null || canSee(resource.data))
-          && visibilityOk(request.resource.data)
-          && request.resource.data.roomId is string
-          && request.resource.data.kind in ['table', 'bed', 'chair', 'custom'];
       }
 
       // 牆和門
@@ -188,12 +183,15 @@ service cloud.firestore {
           && request.resource.data.length is int && request.resource.data.length >= 1;
       }
 
-      // 自訂傢俱樣板：全家共用
+      // 自訂傢俱樣板：全家共用（外觀、大小、收納設定）
       match /furnitureTemplates/{templateId} {
         allow read, delete: if isMember();
         allow create, update: if isMember()
           && isNonEmptyString(request.resource.data.name, 20)
-          && request.resource.data.icon is string;
+          && request.resource.data.kind is string
+          && request.resource.data.shelfCols is list
+          && request.resource.data.shelfCols.size() <= 50
+          && request.resource.data.shelfNames is list;
       }
 
       // 待採購清單：連到私人物品的項目跟著物品

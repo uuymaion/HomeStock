@@ -150,7 +150,7 @@ export function clampSlot(shelfCols: number[], shelf: number, slot: number): { s
   return { shelf: s, slot: Math.max(0, Math.min(slot, shelfCols[s] - 1)) };
 }
 
-/** 檢查櫃子層格設定：至少 1 層、每層至少 1 格、都是整數 */
+/** 檢查可以放東西的傢俱的層格設定：至少 1 層、每層至少 1 格、都是整數 */
 export function isValidShelfCols(shelfCols: number[]): boolean {
   return (
     shelfCols.length >= 1 &&
@@ -159,9 +159,30 @@ export function isValidShelfCols(shelfCols: number[]): boolean {
   );
 }
 
-export function cellName(cabinet: Cabinet, shelf: number, slot: number): string {
-  const cols = cabinet.shelfCols[shelf] ?? 1;
-  return cols > 1 ? `第 ${shelf + 1} 層第 ${slot + 1} 格` : `第 ${shelf + 1} 層`;
+/** 這件傢俱能不能放東西（有層格設定） */
+export function hasStorage(c: Pick<Cabinet, 'shelfCols'>): boolean {
+  return Array.isArray(c.shelfCols) && c.shelfCols.length > 0;
+}
+
+/** 層的名稱：有自訂就用自訂的，沒有就是「第 N 層」 */
+export function shelfLabel(c: Pick<Cabinet, 'shelfNames'>, shelf: number): string {
+  return normalizeName(c.shelfNames?.[shelf] ?? '') || `第 ${shelf + 1} 層`;
+}
+
+/**
+ * 某一格在位置文字裡的每一段。
+ * 預設層名：「第 1 層第 2 格」（只有 1 格的層就是「第 1 層」）。
+ * 自訂層名：「上層」、「第 2 格」兩段（只有 1 格的層就只有「上層」）。
+ */
+export function cellParts(c: Pick<Cabinet, 'shelfCols' | 'shelfNames'>, shelf: number, slot: number): string[] {
+  const cols = c.shelfCols[shelf] ?? 1;
+  const custom = normalizeName(c.shelfNames?.[shelf] ?? '');
+  if (custom) return cols > 1 ? [custom, `第 ${slot + 1} 格`] : [custom];
+  return [cols > 1 ? `第 ${shelf + 1} 層第 ${slot + 1} 格` : `第 ${shelf + 1} 層`];
+}
+
+export function cellName(c: Pick<Cabinet, 'shelfCols' | 'shelfNames'>, shelf: number, slot: number): string {
+  return cellParts(c, shelf, slot).join(' › ');
 }
 
 export interface LocationLookup {
@@ -170,7 +191,7 @@ export interface LocationLookup {
   box(id: string | null): Box | undefined;
 }
 
-/** 位置的每一段文字，例如 ["浴室", "鏡櫃", "第 2 層", "盒子：棉花棒"] */
+/** 位置的每一段文字，例如 ["臥室", "衣櫃", "上層", "第 1 格", "盒子：襪子"] */
 export function placementParts(p: Placement, look: LocationLookup): string[] {
   const box = look.box(p.boxId);
   if (box) {
@@ -186,7 +207,7 @@ export function placementParts(p: Placement, look: LocationLookup): string[] {
   const parts = [room.name];
   if (cabinet) {
     parts.push(cabinet.name);
-    if (p.shelf != null && p.slot != null) parts.push(cellName(cabinet, p.shelf, p.slot));
+    if (p.shelf != null && p.slot != null) parts.push(...cellParts(cabinet, p.shelf, p.slot));
   }
   return parts;
 }
