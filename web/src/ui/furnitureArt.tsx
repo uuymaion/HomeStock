@@ -153,23 +153,28 @@ const DRAW: Record<FurnitureKind, (W: number, H: number) => string> = {
 };
 
 /**
- * 一件傢俱的 SVG 內容（不含外層 <svg>）。w、h 是旋轉前的格數。
+ * 一件傢俱的 SVG 內容（不含外層 <svg>）。w、h 是旋轉前的格數，rotation 是順時針角度（0、90、180、270）。
  * 外層用 viewBox="0 0 {佔地寬*100} {佔地長*100}"。
  */
-export function furnitureSvg(kind: FurnitureKind, w: number, h: number, rotated: boolean): { viewBox: string; html: string } {
+export function furnitureSvg(kind: FurnitureKind, w: number, h: number, rotation = 0): { viewBox: string; html: string } {
   const draw = DRAW[kind] ?? DRAW.cabinet;
-  const fw = rotated ? h : w;
-  const fh = rotated ? w : h;
-  const inner = draw(w * S, h * S);
+  const r = ((Math.round(rotation / 90) % 4) + 4) % 4;
+  const W = w * S;
+  const H = h * S;
+  const fw = r % 2 ? H : W;
+  const fh = r % 2 ? W : H;
+  const inner = draw(W, H);
+  // 轉完再平移回 (0, 0) 開始的佔地範圍
+  const move = ['', `translate(${fw} 0) rotate(90)`, `translate(${fw} ${fh}) rotate(180)`, `translate(0 ${fh}) rotate(270)`][r];
   return {
-    viewBox: `0 0 ${fw * S} ${fh * S}`,
-    html: rotated ? `<g transform="translate(${fw * S} 0) rotate(90)">${inner}</g>` : inner,
+    viewBox: `0 0 ${fw} ${fh}`,
+    html: move ? `<g transform="${move}">${inner}</g>` : inner,
   };
 }
 
 /** 傢俱的圖，填滿外層容器 */
-export function FurnitureArt(props: { kind: FurnitureKind; w: number; h: number; rotated?: boolean; class?: string }) {
-  const { viewBox, html } = furnitureSvg(props.kind, props.w, props.h, !!props.rotated);
+export function FurnitureArt(props: { kind: FurnitureKind; w: number; h: number; rotation?: number; class?: string }) {
+  const { viewBox, html } = furnitureSvg(props.kind, props.w, props.h, props.rotation ?? 0);
   return (
     <svg
       class={`furniture-art ${props.class ?? ''}`}

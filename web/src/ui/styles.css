@@ -1458,3 +1458,42 @@ details.more > summary:focus-visible {
 .shelf-row .input {
   min-width: 0;
 }
+
+/* 窄螢幕才顯示（側邊面板跑到地圖下面的時候） */
+@media (min-width: 1000px) {
+  .narrow-only {
+    display: none !important;
+  }
+}
+.flip-x {
+  transform: scaleX(-1);
+}
+/* 鍵盤按鍵提示 */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  margin-left: 2px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--text2);
+}
+/* 手機：編輯工具列排成一行（移動／畫牆／畫門＋傢俱＋完成） */
+@media (max-width: 480px) {
+  .map-toolbar {
+    gap: 6px;
+  }
+  .map-toolbar .seg button {
+    padding: 0 10px;
+  }
+  .map-toolbar .seg .icon {
+    display: none;
+  }
+  .map-toolbar > .btn {
+    padding: 0 10px;
+  }
+}

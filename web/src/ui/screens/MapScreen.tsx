@@ -2,7 +2,7 @@
 // 編輯工具：移動（拖曳、調大小、旋轉、刪除）、畫牆、畫門。目前模式用顏色條明確標示。
 
 import { useEffect, useState } from 'preact/hooks';
-import { footprint, hasStorage, type Cabinet, type Room } from '../../index';
+import { footprint, hasStorage, type Cabinet, type Room, type Rotation } from '../../index';
 import { attempt, confirmDialog, Empty, go, PrivateLabel, store, toast, useHome } from '../core';
 import { Icon } from '../icons';
 import { FurnitureThumb } from '../furnitureArt';
@@ -52,6 +52,27 @@ export function MapScreen({ roomId }: { roomId: string | null }) {
       setTool('move');
     }
   }, [editing]);
+
+  // 鍵盤：Q 逆時針轉 90°、R 順時針轉 90°；W A S D 往上、左、下、右移一格
+  useEffect(() => {
+    if (!editing || tool !== 'move' || !selected || sheet) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      const key = e.key.toLowerCase();
+      const moves: Record<string, [number, number]> = { w: [0, -1], a: [-1, 0], s: [0, 1], d: [1, 0] };
+      if (key === 'q' || key === 'r') {
+        e.preventDefault();
+        attempt(() => store.rotateCabinet(selected.id, key === 'r' ? 1 : -1));
+      } else if (moves[key]) {
+        e.preventDefault();
+        attempt(() => store.nudgeCabinet(selected.id, ...moves[key]));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editing, tool, selected?.id, sheet]);
 
   const header = (
     <div class="page-head">
@@ -113,6 +134,11 @@ export function MapScreen({ roomId }: { roomId: string | null }) {
               ))}
             </div>
             <span class="grow" />
+            {/* 手機和窄螢幕：側邊面板在地圖下面，新增傢俱放到上面比較好找 */}
+            <button class="btn narrow-only" onClick={() => setSheet('furniture')}>
+              <Icon name="plus" size="sm" />
+              傢俱
+            </button>
             <button class="btn primary" onClick={() => setEditing(false)}>
               <Icon name="check" size="sm" />
               完成
@@ -134,6 +160,7 @@ export function MapScreen({ roomId }: { roomId: string | null }) {
       {editing && (
         <div class="mode-hint" role="status" style={tool !== 'move' ? { borderColor: 'var(--brand)', background: 'var(--brand-bg)' } : undefined}>
           <b>{tool === 'move' ? '移動' : tool === 'wall' ? '畫牆中' : '畫門中'}</b>　{TOOL_HINT[tool]}
+          {tool === 'move' && <span class="mouse-only" style={{ display: 'inline' }}>鍵盤：選好傢俱後按 Q／R 轉 90°，W A S D 移一格。</span>}
         </div>
       )}
 
@@ -231,7 +258,7 @@ function PieceEditor(props: { room: Room; piece: Cabinet; onDone: () => void; on
   const { room, piece } = props;
   const name = piece.name;
   const storage = hasStorage(piece);
-  const apply = (next: { w: number; h: number; rotated: boolean }) => {
+  const apply = (next: { w: number; h: number; rotation: Rotation }) => {
     const layout = { x: piece.x, y: piece.y, ...next };
     if (next.w < 1 || next.h < 1 || next.w > 50 || next.h > 50) return;
     if (!store.canPlace(room.id, footprint(layout), piece.id)) {
@@ -255,11 +282,11 @@ function PieceEditor(props: { room: Room; piece: Cabinet; onDone: () => void; on
         {p.label}
       </span>
       <div class="stepper">
-        <button aria-label={`${p.label}減少`} onClick={() => apply({ w: piece.w - (p.k === 'w' ? 1 : 0), h: piece.h - (p.k === 'h' ? 1 : 0), rotated: piece.rotated })} disabled={piece[p.k] <= 1}>
+        <button aria-label={`${p.label}減少`} onClick={() => apply({ w: piece.w - (p.k === 'w' ? 1 : 0), h: piece.h - (p.k === 'h' ? 1 : 0), rotation: piece.rotation })} disabled={piece[p.k] <= 1}>
           <Icon name="minus" size="sm" />
         </button>
         <span class="val">{piece[p.k]}</span>
-        <button aria-label={`${p.label}增加`} onClick={() => apply({ w: piece.w + (p.k === 'w' ? 1 : 0), h: piece.h + (p.k === 'h' ? 1 : 0), rotated: piece.rotated })}>
+        <button aria-label={`${p.label}增加`} onClick={() => apply({ w: piece.w + (p.k === 'w' ? 1 : 0), h: piece.h + (p.k === 'h' ? 1 : 0), rotation: piece.rotation })}>
           <Icon name="plus" size="sm" />
         </button>
       </div>
@@ -278,14 +305,21 @@ function PieceEditor(props: { room: Room; piece: Cabinet; onDone: () => void; on
         </button>
       </div>
       <span class="small muted">
-        {storage ? `可以放東西・${piece.shelfCols.length} 層` : '擺設'}・位置 ({piece.x}, {piece.y})・佔地 {fp.w} × {fp.h} 格{piece.rotated ? '・已旋轉' : ''}
+        {storage ? `可以放東西・${piece.shelfCols.length} 層` : '擺設'}・位置 ({piece.x}, {piece.y})・佔地 {fp.w} × {fp.h} 格{piece.rotation ? `・轉了 ${piece.rotation}°` : ''}
       </span>
       <Dim label="寬" k="w" />
       <Dim label="長" k="h" />
-      <button class="btn block" onClick={() => apply({ w: piece.w, h: piece.h, rotated: !piece.rotated })}>
-        <Icon name="rotate" size="sm" />
-        旋轉 90°
-      </button>
+      <div class="row">
+        <button class="btn grow" onClick={() => attempt(() => store.rotateCabinet(piece.id, -1))} aria-label="逆時針轉 90°">
+          <Icon name="rotate" size="sm" class="flip-x" />
+          逆時針<span class="mouse-only kbd">Q</span>
+        </button>
+        <button class="btn grow" onClick={() => attempt(() => store.rotateCabinet(piece.id, 1))} aria-label="順時針轉 90°">
+          <Icon name="rotate" size="sm" />
+          順時針<span class="mouse-only kbd">R</span>
+        </button>
+      </div>
+      <span class="small muted mouse-only">W A S D：往上、左、下、右移一格</span>
       <button class="btn block" onClick={props.onEdit}>
         <Icon name="edit" size="sm" />
         名稱與收納
